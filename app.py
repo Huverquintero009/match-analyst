@@ -30,7 +30,14 @@ st.caption(
 # =========================================================
 
 try:
-    API_FOOTBALL_KEY = st.secrets["API_FOOTBALL_KEY"]
+    API_FOOTBALL_KEY = str(
+        st.secrets.get("API_FOOTBALL_KEY", "")
+    ).strip()
+
+    FOOTBALL_DATA_API_KEY = str(
+        st.secrets["FOOTBALL_DATA_API_KEY"]
+    ).strip()
+
     SUPABASE_URL = st.secrets["SUPABASE_URL"]
     SUPABASE_SECRET_KEY = st.secrets["SUPABASE_SECRET_KEY"]
 
