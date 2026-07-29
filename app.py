@@ -126,11 +126,6 @@ def comprobar_supabase() -> bool:
     except Exception:
         return False
 
-
-if comprobar_supabase():
-    st.sidebar.success("✅ Base de datos conectada")
-else:
-    st.sidebar.error("❌ No se pudo conectar con Supabase")
 if comprobar_supabase():
     st.sidebar.success("✅ Base de datos conectada")
 else:
