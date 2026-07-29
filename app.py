@@ -188,26 +188,60 @@ if st.sidebar.button("Probar conexión API-Football"):
         st.sidebar.error(
             f"Error probando API-Football: {error}"
         )
-        
-# =========================================================
-# DIAGNÓSTICO DE API-FOOTBALL
-# =========================================================
 
-if st.sidebar.button("Probar conexión API-Football"):
-    ...
-    except Exception as error:
-        st.sidebar.error(
-            f"Error probando API-Football: {error}"
-        )
-
-# 👇👇👇 PEGA AQUÍ EL NUEVO BLOQUE 👇👇👇
 
 # =========================================================
 # DIAGNÓSTICO DE FOOTBALL-DATA
 # =========================================================
 
 if st.sidebar.button("Probar conexión Football-Data"):
-    ...
+    try:
+        respuesta = requests.get(
+            f"{FOOTBALL_DATA_BASE_URL}/matches",
+            headers=HEADERS_FOOTBALL_DATA,
+            timeout=30
+        )
+
+        st.sidebar.write(
+            f"HTTP Football-Data: {respuesta.status_code}"
+        )
+
+        try:
+            datos = respuesta.json()
+        except ValueError:
+            datos = {
+                "error": "La respuesta no llegó en formato JSON.",
+                "contenido": respuesta.text[:500]
+            }
+
+        if respuesta.status_code == 200:
+            st.sidebar.success(
+                "Football-Data conectada correctamente"
+            )
+
+            st.sidebar.write(
+                f"Partidos recibidos: "
+                f"{len(datos.get('matches', []))}"
+            )
+
+            if modo_debug:
+                st.sidebar.json(datos)
+
+        else:
+            st.sidebar.error(
+                "Football-Data devolvió un error."
+            )
+            st.sidebar.json(datos)
+
+    except requests.exceptions.Timeout:
+        st.sidebar.error(
+            "Football-Data tardó demasiado en responder."
+        )
+
+    except Exception as error:
+        st.sidebar.error(
+            f"Error probando Football-Data: {error}"
+        )
 # =========================================================
 # SUPABASE: LEER Y GUARDAR CACHÉ
 # =========================================================
