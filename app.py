@@ -133,7 +133,50 @@ else:
 
 # 👇 NUEVO: checkbox para activar el modo debug
 modo_debug = st.sidebar.checkbox("🔧 Modo debug (ver respuestas crudas)")
+# =========================================================
+# DIAGNÓSTICO DE API-FOOTBALL
+# =========================================================
 
+if st.sidebar.button("Probar conexión API-Football"):
+    try:
+        clave_limpia = str(API_FOOTBALL_KEY).strip()
+
+        respuesta_status = requests.get(
+            f"{BASE_URL}/status",
+            headers={
+                "x-apisports-key": clave_limpia
+            },
+            timeout=30
+        )
+
+        datos_status = respuesta_status.json()
+
+        st.sidebar.write(
+            f"HTTP: {respuesta_status.status_code}"
+        )
+
+        # Solo muestra una pequeña referencia, nunca la clave completa
+        st.sidebar.write(
+            f"Clave cargada: {clave_limpia[:4]}..."
+            f"{clave_limpia[-4:]}"
+        )
+
+        if datos_status.get("errors"):
+            st.sidebar.error(
+                f"API-Football respondió: "
+                f"{datos_status['errors']}"
+            )
+        else:
+            st.sidebar.success(
+                "API-Football conectada correctamente"
+            )
+
+            st.sidebar.json(datos_status)
+
+    except Exception as error:
+        st.sidebar.error(
+            f"Error probando API-Football: {error}"
+        )
 # =========================================================
 # SUPABASE: LEER Y GUARDAR CACHÉ
 # =========================================================
