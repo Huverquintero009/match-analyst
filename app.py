@@ -219,10 +219,20 @@ def comprobar_supabase() -> bool:
         return False
 
 
-if comprobar_supabase():
-    st.sidebar.success("Base de datos conectada")
-else:
-    st.sidebar.error("No se pudo conectar con Supabase")
+try:
+    prueba = (
+        supabase
+        .table("api_cache")
+        .select("*")
+        .limit(1)
+        .execute()
+    )
+
+    st.sidebar.success("✅ Base de datos conectada")
+
+except Exception as e:
+    st.sidebar.error("❌ No se pudo conectar")
+    st.exception(e)
 
 
 # =========================================================
