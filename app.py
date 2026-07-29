@@ -131,7 +131,13 @@ if comprobar_supabase():
     st.sidebar.success("✅ Base de datos conectada")
 else:
     st.sidebar.error("❌ No se pudo conectar con Supabase")
+if comprobar_supabase():
+    st.sidebar.success("✅ Base de datos conectada")
+else:
+    st.sidebar.error("❌ No se pudo conectar con Supabase")
 
+# 👇 NUEVO: checkbox para activar el modo debug
+modo_debug = st.sidebar.checkbox("🔧 Modo debug (ver respuestas crudas)")
 
 # =========================================================
 # SUPABASE: LEER Y GUARDAR CACHÉ
@@ -1471,6 +1477,16 @@ if "partidos" in st.session_state:
                         10
                     )
                 )
+
+                # 👇 NUEVO: bloque de debug
+                if modo_debug:
+                    with st.expander("🔎 DEBUG: respuesta cruda API-Football", expanded=True):
+                        st.write("**Local** — results:", datos_local.get("results"))
+                        st.json(datos_local)
+                        st.write("**Visitante** — results:", datos_visitante.get("results"))
+                        st.json(datos_visitante)
+                        st.write("**H2H** — results:", datos_h2h.get("results"))
+                        st.json(datos_h2h)
 
                 estado.write(
                     "Calculando estadísticas..."
