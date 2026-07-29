@@ -1,65 +1,326 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import pandas as pd
 import requests
 import streamlit as st
+from supabase import Client, create_client
 
+
+# =========================================================
+# CONFIGURACIÓN GENERAL
+# =========================================================
 
 st.set_page_config(
-    page_title="Analizador de partidos",
+    page_title="Match Analyst",
     page_icon="⚽",
     layout="wide"
 )
 
-st.title("⚽ Analizador de partidos — Beta")
+st.title("⚽ Match Analyst — Beta")
 st.caption(
     "Consulta partidos de hoy, mañana o pasado mañana "
-    "y selecciona uno para analizar."
+    "y selecciona el encuentro que deseas analizar."
 )
 
 
-# -----------------------------
-# Cargar API Key de forma segura
-# -----------------------------
+# =========================================================
+# CREDENCIALES PRIVADAS
+# =========================================================
+
 try:
-    API_KEY = st.secrets["API_FOOTBALL_KEY"]
-except KeyError:
+    API_FOOTBALL_KEY = st.secrets["API_FOOTBALL_KEY"]
+    SUPABASE_URL = st.secrets["SUPABASE_URL"]
+    SUPABASE_SECRET_KEY = st.secrets["SUPABASE_SECRET_KEY"]
+
+except KeyError as error:
     st.error(
-        "No se encontró la API Key. "
-        "Debes agregarla en los secretos de Streamlit."
+        "Falta una credencial en los Secrets de Streamlit. "
+        f"Credencial faltante: {error}"
     )
     st.stop()
 
 
-# -----------------------------
-# Consulta de partidos con caché
-# -----------------------------
-@st.cache_data(ttl=3600, show_spinner=False)
-def consultar_partidos(fecha_consulta: str):
-    url = "https://v3.football.api-sports.io/fixtures"
+# =========================================================
+# CONEXIÓN CON SUPABASE
+# =========================================================
 
-    headers = {
-        "x-apisports-key": API_KEY
+try:
+    supabase: Client = create_client(
+        SUPABASE_URL,
+        SUPABASE_SECRET_KEY
+    )
+
+except Exception as error:
+    st.error(
+        "No fue posible iniciar la conexión con Supabase."
+    )
+    st.exception(error)
+    st.stop()
+
+
+# =========================================================
+# CONFIGURACIÓN API-FOOTBALL
+# =========================================================
+
+BASE_URL = "https://v3.football.api-sports.io"
+
+HEADERS_API_FOOTBALL = {
+    "x-apisports-key": API_FOOTBALL_KEY
+}
+
+
+# =========================================================
+# FUNCIONES DE FECHA
+# =========================================================
+
+def ahora_utc() -> datetime:
+    """
+    Retorna la fecha y hora actual en UTC.
+    """
+    return datetime.now(timezone.utc)
+
+
+def convertir_fecha_supabase(fecha_texto: str) -> datetime:
+    """
+    Convierte una fecha recibida desde Supabase
+    en un objeto datetime con zona horaria.
+    """
+    return datetime.fromisoformat(
+        fecha_texto.replace("Z", "+00:00")
+    )
+
+
+# =========================================================
+# FUNCIONES DE CACHÉ PERMANENTE
+# =========================================================
+
+def leer_cache(cache_key: str):
+    """
+    Busca una respuesta vigente en Supabase.
+
+    Retorna:
+    - response_data cuando existe y sigue vigente.
+    - None cuando no existe o ya venció.
+    """
+
+    try:
+        resultado = (
+            supabase
+            .table("api_cache")
+            .select("response_data, expires_at")
+            .eq("cache_key", cache_key)
+            .limit(1)
+            .execute()
+        )
+
+        if not resultado.data:
+            return None
+
+        registro = resultado.data[0]
+
+        fecha_vencimiento = convertir_fecha_supabase(
+            registro["expires_at"]
+        )
+
+        if fecha_vencimiento <= ahora_utc():
+            return None
+
+        return registro["response_data"]
+
+    except Exception as error:
+        st.warning(
+            "No fue posible leer temporalmente la base de datos. "
+            "Se intentará consultar API-Football."
+        )
+
+        st.sidebar.caption(
+            f"Detalle de lectura: {error}"
+        )
+
+        return None
+
+
+def guardar_cache(
+    cache_key: str,
+    endpoint: str,
+    parametros: dict,
+    response_data: dict,
+    horas_vigencia: int
+):
+    """
+    Guarda o actualiza una respuesta de API-Football
+    dentro de Supabase.
+    """
+
+    fecha_creacion = ahora_utc()
+
+    fecha_vencimiento = (
+        fecha_creacion
+        + timedelta(hours=horas_vigencia)
+    )
+
+    registro = {
+        "cache_key": cache_key,
+        "endpoint": endpoint,
+        "parameters": parametros,
+        "response_data": response_data,
+        "created_at": fecha_creacion.isoformat(),
+        "expires_at": fecha_vencimiento.isoformat()
     }
 
-    params = {
+    try:
+        (
+            supabase
+            .table("api_cache")
+            .upsert(
+                registro,
+                on_conflict="cache_key"
+            )
+            .execute()
+        )
+
+        return True
+
+    except Exception as error:
+        st.warning(
+            "Los partidos fueron consultados, pero no fue posible "
+            "guardarlos en Supabase."
+        )
+
+        st.sidebar.caption(
+            f"Detalle de guardado: {error}"
+        )
+
+        return False
+
+
+# =========================================================
+# VERIFICAR CONEXIÓN CON SUPABASE
+# =========================================================
+
+def comprobar_supabase() -> bool:
+    """
+    Realiza una consulta mínima para confirmar
+    que Supabase está conectado.
+    """
+
+    try:
+        (
+            supabase
+            .table("api_cache")
+            .select("id")
+            .limit(1)
+            .execute()
+        )
+
+        return True
+
+    except Exception:
+        return False
+
+
+if comprobar_supabase():
+    st.sidebar.success("Base de datos conectada")
+else:
+    st.sidebar.error("No se pudo conectar con Supabase")
+
+
+# =========================================================
+# CONSULTAR PARTIDOS
+# =========================================================
+
+def consultar_partidos(fecha_consulta: str):
+    """
+    Flujo:
+
+    1. Busca la fecha en Supabase.
+    2. Si existe y está vigente, la reutiliza.
+    3. Si no existe, consulta API-Football.
+    4. Guarda la respuesta en Supabase.
+    """
+
+    cache_key = f"fixtures_date_{fecha_consulta}"
+
+    # Primero buscar en Supabase
+    datos_guardados = leer_cache(cache_key)
+
+    if datos_guardados is not None:
+        return datos_guardados, "Base de datos"
+
+    # Si no existe, consultar API-Football
+    endpoint = "/fixtures"
+
+    parametros = {
         "date": fecha_consulta
     }
 
     respuesta = requests.get(
-        url,
-        headers=headers,
-        params=params,
+        f"{BASE_URL}{endpoint}",
+        headers=HEADERS_API_FOOTBALL,
+        params=parametros,
         timeout=30
     )
 
     respuesta.raise_for_status()
-    return respuesta.json()
+
+    datos = respuesta.json()
+
+    if datos.get("errors"):
+        return datos, "API-Football"
+
+    # Los partidos de una fecha quedan vigentes una hora
+    guardar_cache(
+        cache_key=cache_key,
+        endpoint=endpoint,
+        parametros=parametros,
+        response_data=datos,
+        horas_vigencia=1
+    )
+
+    return datos, "API-Football"
 
 
-# -----------------------------
-# Selector limitado a 3 días
-# -----------------------------
+# =========================================================
+# CONSTRUIR TABLA DE PARTIDOS
+# =========================================================
+
+def construir_tabla_partidos(datos_api: dict) -> pd.DataFrame:
+    """
+    Convierte la respuesta de API-Football
+    en una tabla entendible.
+    """
+
+    registros = []
+
+    for elemento in datos_api.get("response", []):
+        fixture = elemento.get("fixture", {})
+        liga = elemento.get("league", {})
+        equipos = elemento.get("teams", {})
+
+        equipo_local = equipos.get("home", {})
+        equipo_visitante = equipos.get("away", {})
+
+        registros.append({
+            "ID partido": fixture.get("id"),
+            "Fecha": fixture.get("date"),
+            "País": liga.get("country"),
+            "Liga": liga.get("name"),
+            "Local": equipo_local.get("name"),
+            "Visitante": equipo_visitante.get("name"),
+            "Estado": fixture.get("status", {}).get("short"),
+            "ID local": equipo_local.get("id"),
+            "ID visitante": equipo_visitante.get("id"),
+            "Logo local": equipo_local.get("logo"),
+            "Logo visitante": equipo_visitante.get("logo")
+        })
+
+    return pd.DataFrame(registros)
+
+
+# =========================================================
+# SELECTOR DE FECHA
+# =========================================================
+
 hoy = date.today()
 
 opciones_fecha = {
@@ -82,6 +343,10 @@ st.write(
 )
 
 
+# =========================================================
+# BOTÓN BUSCAR PARTIDOS
+# =========================================================
+
 if st.button(
     "Buscar partidos",
     type="primary",
@@ -89,92 +354,118 @@ if st.button(
 ):
     try:
         with st.spinner("Consultando partidos..."):
-            datos = consultar_partidos(
+            datos, fuente_datos = consultar_partidos(
                 fecha_seleccionada.isoformat()
             )
 
-        if datos.get("errors"):
+        errores_api = datos.get("errors", {})
+
+        if errores_api:
             st.error(
-                f"La API devolvió este error: {datos['errors']}"
+                f"API-Football devolvió este error: "
+                f"{errores_api}"
             )
-            st.stop()
 
-        registros = []
-
-        for elemento in datos.get("response", []):
-            registros.append({
-                "ID partido": elemento["fixture"]["id"],
-                "Fecha": elemento["fixture"]["date"],
-                "País": elemento["league"]["country"],
-                "Liga": elemento["league"]["name"],
-                "Local": elemento["teams"]["home"]["name"],
-                "Visitante": elemento["teams"]["away"]["name"],
-                "Estado": elemento["fixture"]["status"]["short"],
-                "ID local": elemento["teams"]["home"]["id"],
-                "ID visitante": elemento["teams"]["away"]["id"]
-            })
-
-        tabla = pd.DataFrame(registros)
-
-        if tabla.empty:
-            st.warning(
-                "No se encontraron partidos disponibles "
-                "para esta fecha."
-            )
         else:
-            st.session_state["partidos"] = tabla
-            st.session_state["fecha_busqueda"] = fecha_seleccionada
+            tabla_partidos = construir_tabla_partidos(datos)
 
-            st.success(
-                f"Se encontraron {len(tabla)} partidos."
-            )
+            if tabla_partidos.empty:
+                st.warning(
+                    "No se encontraron partidos disponibles "
+                    "para la fecha seleccionada."
+                )
+
+            else:
+                st.session_state["partidos"] = tabla_partidos
+
+                st.session_state["fecha_busqueda"] = (
+                    fecha_seleccionada.isoformat()
+                )
+
+                st.session_state["fuente_datos"] = fuente_datos
+
+                st.success(
+                    f"Se encontraron "
+                    f"{len(tabla_partidos)} partidos."
+                )
+
+                st.caption(
+                    f"Fuente de los datos: {fuente_datos}"
+                )
 
     except requests.exceptions.Timeout:
         st.error(
-            "La consulta tardó demasiado. "
+            "API-Football tardó demasiado en responder. "
             "Intenta nuevamente."
         )
 
+    except requests.exceptions.HTTPError as error:
+        st.error(
+            "API-Football respondió con un error."
+        )
+        st.exception(error)
+
     except requests.exceptions.RequestException as error:
         st.error(
-            f"No fue posible consultar la API: {error}"
+            "No fue posible conectarse con API-Football."
         )
+        st.exception(error)
 
     except Exception as error:
         st.error(
-            f"Ocurrió un error inesperado: {error}"
+            "Ocurrió un error inesperado al buscar los partidos."
         )
+        st.exception(error)
 
 
-# -----------------------------
-# Mostrar partidos encontrados
-# -----------------------------
+# =========================================================
+# MOSTRAR PARTIDOS GUARDADOS EN LA SESIÓN
+# =========================================================
+
 if "partidos" in st.session_state:
     tabla = st.session_state["partidos"].copy()
 
     st.divider()
     st.subheader("Partidos disponibles")
 
-    columna_1, columna_2 = st.columns(2)
-
-    with columna_1:
-        paises = sorted(
-            tabla["País"].dropna().unique().tolist()
+    if "fuente_datos" in st.session_state:
+        st.caption(
+            f"Datos cargados desde: "
+            f"{st.session_state['fuente_datos']}"
         )
 
-        pais = st.selectbox(
+    columna_pais, columna_liga = st.columns(2)
+
+    # -----------------------------------------------------
+    # FILTRO POR PAÍS
+    # -----------------------------------------------------
+
+    with columna_pais:
+        paises = sorted(
+            tabla["País"]
+            .dropna()
+            .unique()
+            .tolist()
+        )
+
+        pais_seleccionado = st.selectbox(
             "Filtrar por país",
             options=["Todos"] + paises
         )
 
     tabla_filtrada = tabla.copy()
 
-    if pais != "Todos":
+    if pais_seleccionado != "Todos":
         tabla_filtrada = tabla_filtrada[
-            tabla_filtrada["País"] == pais
+            tabla_filtrada["País"]
+            == pais_seleccionado
         ]
 
-    with columna_2:
+    # -----------------------------------------------------
+    # FILTRO POR LIGA
+    # -----------------------------------------------------
+
+    with columna_liga:
         ligas = sorted(
             tabla_filtrada["Liga"]
             .dropna()
@@ -182,31 +473,50 @@ if "partidos" in st.session_state:
             .tolist()
         )
 
-        liga = st.selectbox(
+        liga_seleccionada = st.selectbox(
             "Filtrar por liga",
             options=["Todas"] + ligas
         )
 
-    if liga != "Todas":
+    if liga_seleccionada != "Todas":
         tabla_filtrada = tabla_filtrada[
-            tabla_filtrada["Liga"] == liga
+            tabla_filtrada["Liga"]
+            == liga_seleccionada
         ]
 
-    busqueda = st.text_input(
+    # -----------------------------------------------------
+    # BUSCADOR DE EQUIPOS
+    # -----------------------------------------------------
+
+    busqueda_equipo = st.text_input(
         "Buscar un equipo",
-        placeholder="Ejemplo: Nacional, Benfica, Flamengo..."
+        placeholder=(
+            "Ejemplo: Santa Fe, Nacional, Benfica, Flamengo..."
+        )
     )
 
-    if busqueda:
+    if busqueda_equipo:
         filtro_equipo = (
-            tabla_filtrada["Local"]
-            .str.contains(busqueda, case=False, na=False)
+            tabla_filtrada["Local"].str.contains(
+                busqueda_equipo,
+                case=False,
+                na=False
+            )
             |
-            tabla_filtrada["Visitante"]
-            .str.contains(busqueda, case=False, na=False)
+            tabla_filtrada["Visitante"].str.contains(
+                busqueda_equipo,
+                case=False,
+                na=False
+            )
         )
 
-        tabla_filtrada = tabla_filtrada[filtro_equipo]
+        tabla_filtrada = tabla_filtrada[
+            filtro_equipo
+        ]
+
+    # -----------------------------------------------------
+    # MOSTRAR TABLA
+    # -----------------------------------------------------
 
     if tabla_filtrada.empty:
         st.warning(
@@ -228,65 +538,104 @@ if "partidos" in st.session_state:
             hide_index=True
         )
 
-        tabla_filtrada = tabla_filtrada.reset_index(drop=True)
+        tabla_filtrada = tabla_filtrada.reset_index(
+            drop=True
+        )
 
-        opciones = []
+        opciones_partidos = []
 
         for indice, fila in tabla_filtrada.iterrows():
-            opciones.append(
-                f"{indice} | {fila['Liga']} | "
-                f"{fila['Local']} vs {fila['Visitante']}"
+            opciones_partidos.append(
+                f"{indice} | "
+                f"{fila['Liga']} | "
+                f"{fila['Local']} vs "
+                f"{fila['Visitante']}"
             )
 
-        seleccion = st.selectbox(
+        partido_seleccionado = st.selectbox(
             "Selecciona el partido que deseas analizar",
-            options=opciones
+            options=opciones_partidos
         )
 
-        indice_seleccionado = int(
-            seleccion.split("|")[0].strip()
+        indice_partido = int(
+            partido_seleccionado
+            .split("|")[0]
+            .strip()
         )
 
-        partido = tabla_filtrada.iloc[indice_seleccionado]
+        partido = tabla_filtrada.iloc[
+            indice_partido
+        ]
+
+        # -------------------------------------------------
+        # PARTIDO SELECCIONADO
+        # -------------------------------------------------
 
         st.divider()
         st.subheader("Partido seleccionado")
 
-        local, centro, visitante = st.columns([4, 1, 4])
+        columna_local, columna_vs, columna_visitante = (
+            st.columns([4, 1, 4])
+        )
 
-        with local:
+        with columna_local:
+            if partido.get("Logo local"):
+                st.image(
+                    partido["Logo local"],
+                    width=70
+                )
+
             st.metric(
                 "Equipo local",
                 partido["Local"]
             )
 
-        with centro:
+        with columna_vs:
             st.markdown("## VS")
 
-        with visitante:
+        with columna_visitante:
+            if partido.get("Logo visitante"):
+                st.image(
+                    partido["Logo visitante"],
+                    width=70
+                )
+
             st.metric(
                 "Equipo visitante",
                 partido["Visitante"]
             )
 
-        st.write(f"**Liga:** {partido['Liga']}")
-        st.write(f"**País:** {partido['País']}")
-        st.write(f"**Estado:** {partido['Estado']}")
+        st.write(
+            f"**Liga:** {partido['Liga']}"
+        )
+
+        st.write(
+            f"**País:** {partido['País']}"
+        )
+
+        st.write(
+            f"**Estado:** {partido['Estado']}"
+        )
+
+        # -------------------------------------------------
+        # BOTÓN ANALIZAR
+        # -------------------------------------------------
 
         if st.button(
             "Analizar partido",
             use_container_width=True
         ):
-            st.session_state["partido_seleccionado"] = (
-                partido.to_dict()
-            )
+            st.session_state[
+                "partido_seleccionado"
+            ] = partido.to_dict()
 
             st.success(
                 "Partido seleccionado correctamente."
             )
 
             st.info(
-                "En el siguiente paso activaremos aquí "
-                "los últimos partidos, enfrentamientos directos, "
-                "tendencias, probabilidades y recomendación."
+                "La conexión con Supabase ya está lista. "
+                "En la siguiente mejora se guardarán y reutilizarán "
+                "los últimos partidos de ambos equipos, los "
+                "enfrentamientos directos y el análisis."
             )
