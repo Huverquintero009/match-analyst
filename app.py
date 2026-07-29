@@ -71,6 +71,11 @@ HEADERS_API = {
     "x-apisports-key": API_FOOTBALL_KEY
 }
 
+FOOTBALL_DATA_BASE_URL = "https://api.football-data.org/v4"
+
+HEADERS_FOOTBALL_DATA = {
+    "X-Auth-Token": FOOTBALL_DATA_API_KEY
+}
 ZONA_COLOMBIA = ZoneInfo("America/Bogota")
 
 ESTADOS_FINALIZADOS = {
@@ -78,7 +83,6 @@ ESTADOS_FINALIZADOS = {
     "AET",
     "PEN"
 }
-
 
 # =========================================================
 # FUNCIONES DE FECHA
@@ -184,6 +188,26 @@ if st.sidebar.button("Probar conexión API-Football"):
         st.sidebar.error(
             f"Error probando API-Football: {error}"
         )
+        
+# =========================================================
+# DIAGNÓSTICO DE API-FOOTBALL
+# =========================================================
+
+if st.sidebar.button("Probar conexión API-Football"):
+    ...
+    except Exception as error:
+        st.sidebar.error(
+            f"Error probando API-Football: {error}"
+        )
+
+# 👇👇👇 PEGA AQUÍ EL NUEVO BLOQUE 👇👇👇
+
+# =========================================================
+# DIAGNÓSTICO DE FOOTBALL-DATA
+# =========================================================
+
+if st.sidebar.button("Probar conexión Football-Data"):
+    ...
 # =========================================================
 # SUPABASE: LEER Y GUARDAR CACHÉ
 # =========================================================
