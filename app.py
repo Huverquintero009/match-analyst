@@ -341,82 +341,181 @@ def guardar_cache(
 
 
 # =========================================================
-# CONSULTA GENERAL INTELIGENTE
+# ADAPTADOR DE FOOTBALL-DATA
 # =========================================================
 
-def consultar_con_cache(
-    cache_key: str,
+MAPA_ESTADOS_FD = {
+    "FINISHED": "FT",
+    "IN_PLAY": "2H",
+    "PAUSED": "HT",
+    "TIMED": "NS",
+    "SCHEDULED": "NS",
+    "POSTPONED": "PST",
+    "SUSPENDED": "SUSP",
+    "CANCELLED": "CANC",
+    "AWARDED": "FT"
+}
+
+
+def adaptar_partido_football_data(partido: dict) -> dict:
+    """Convierte un partido de Football-Data al formato interno de la app."""
+    local = partido.get("homeTeam") or {}
+    visitante = partido.get("awayTeam") or {}
+    competicion = partido.get("competition") or {}
+    area = partido.get("area") or {}
+    marcador = partido.get("score") or {}
+    full_time = marcador.get("fullTime") or {}
+
+    return {
+        "fixture": {
+            "id": partido.get("id"),
+            "date": partido.get("utcDate"),
+            "status": {
+                "short": MAPA_ESTADOS_FD.get(
+                    partido.get("status"),
+                    partido.get("status")
+                )
+            }
+        },
+        "league": {
+            "name": competicion.get("name"),
+            "country": area.get("name")
+        },
+        "teams": {
+            "home": {
+                "id": local.get("id"),
+                "name": local.get("name") or local.get("shortName"),
+                "logo": local.get("crest")
+            },
+            "away": {
+                "id": visitante.get("id"),
+                "name": visitante.get("name") or visitante.get("shortName"),
+                "logo": visitante.get("crest")
+            }
+        },
+        "goals": {
+            "home": full_time.get("home"),
+            "away": full_time.get("away")
+        }
+    }
+
+
+def adaptar_respuesta_football_data(datos: dict) -> dict:
+    partidos = datos.get("matches", [])
+    return {
+        "response": [
+            adaptar_partido_football_data(partido)
+            for partido in partidos
+        ],
+        "results": len(partidos),
+        "errors": {}
+    }
+
+
+# =========================================================
+# CONSULTAS A FOOTBALL-DATA
+# =========================================================
+
+def consultar_football_data(
     endpoint: str,
-    parametros: dict,
-    horas_vigencia: int
-):
-    """
-    1. Busca en Supabase.
-    2. Si no encuentra datos vigentes, consulta API-Football.
-    3. Guarda la nueva respuesta.
-    """
-
-    datos_guardados = leer_cache(cache_key)
-
-    if datos_guardados is not None:
-        return datos_guardados, "Base de datos"
-
+    parametros: dict | None = None
+) -> dict:
     respuesta = requests.get(
-        f"{BASE_URL}{endpoint}",
-        headers=HEADERS_API,
-        params=parametros,
+        f"{FOOTBALL_DATA_BASE_URL}{endpoint}",
+        headers=HEADERS_FOOTBALL_DATA,
+        params=parametros or {},
         timeout=30
     )
 
-    respuesta.raise_for_status()
+    try:
+        datos = respuesta.json()
+    except ValueError:
+        datos = {
+            "message": respuesta.text[:500]
+        }
 
-    datos = respuesta.json()
-
-    if datos.get("errors"):
-        return datos, "API-Football"
-
-    # No cachear respuestas vacías: podrían ser un problema temporal,
-    # no queremos "congelar" un resultado vacío por horas.
-    if datos.get("response"):
-        guardar_cache(
-            cache_key=cache_key,
-            endpoint=endpoint,
-            parametros=parametros,
-            datos=datos,
-            horas_vigencia=horas_vigencia
+    if respuesta.status_code != 200:
+        mensaje = (
+            datos.get("message")
+            or datos.get("error")
+            or f"HTTP {respuesta.status_code}"
         )
+        return {
+            "response": [],
+            "results": 0,
+            "errors": {"football_data": mensaje}
+        }
 
-    return datos, "API-Football"
+    return adaptar_respuesta_football_data(datos)
+
 
 # =========================================================
 # CONSULTAS ESPECÍFICAS
 # =========================================================
 
 def consultar_partidos_fecha(fecha_consulta: str):
-    return consultar_con_cache(
-        cache_key=f"fixtures_date_{fecha_consulta}",
-        endpoint="/fixtures",
-        parametros={
-            "date": fecha_consulta,
-            "timezone": "America/Bogota"
-        },
-        horas_vigencia=2
+    cache_key = f"football_data_matches_{fecha_consulta}"
+    datos_guardados = leer_cache(cache_key)
+
+    if datos_guardados is not None:
+        return datos_guardados, "Base de datos"
+
+    datos = consultar_football_data(
+        "/matches",
+        {
+            "dateFrom": fecha_consulta,
+            "dateTo": fecha_consulta
+        }
     )
+
+    if datos.get("response"):
+        guardar_cache(
+            cache_key=cache_key,
+            endpoint="/matches",
+            parametros={
+                "dateFrom": fecha_consulta,
+                "dateTo": fecha_consulta
+            },
+            datos=datos,
+            horas_vigencia=2
+        )
+
+    return datos, "Football-Data"
 
 
 def consultar_ultimos_partidos(
     id_equipo: int,
     cantidad: int = 10
 ):
-    return consultar_con_cache(
-        cache_key=f"team_{id_equipo}_last_{cantidad}",
-        endpoint="/fixtures",
-        parametros={
-            "team": id_equipo,
-            "last": cantidad
-        },
-        horas_vigencia=12
+    cache_key = f"football_data_team_{id_equipo}_last_{cantidad}"
+    datos_guardados = leer_cache(cache_key)
+
+    if datos_guardados is not None:
+        return datos_guardados, "Base de datos"
+
+    datos = consultar_football_data(
+        f"/teams/{id_equipo}/matches",
+        {
+            "status": "FINISHED",
+            "limit": cantidad
+        }
     )
+
+    if datos.get("response"):
+        datos["response"] = datos["response"][-cantidad:]
+        datos["results"] = len(datos["response"])
+        guardar_cache(
+            cache_key=cache_key,
+            endpoint=f"/teams/{id_equipo}/matches",
+            parametros={
+                "status": "FINISHED",
+                "limit": cantidad
+            },
+            datos=datos,
+            horas_vigencia=12
+        )
+
+    return datos, "Football-Data"
 
 
 def consultar_enfrentamientos(
@@ -424,24 +523,52 @@ def consultar_enfrentamientos(
     id_visitante: int,
     cantidad: int = 10
 ):
-    ids_ordenados = sorted(
-        [id_local, id_visitante]
-    )
-
+    ids_ordenados = sorted([id_local, id_visitante])
     cache_key = (
-        f"h2h_{ids_ordenados[0]}_"
+        f"football_data_h2h_{ids_ordenados[0]}_"
         f"{ids_ordenados[1]}_last_{cantidad}"
     )
 
-    return consultar_con_cache(
-        cache_key=cache_key,
-        endpoint="/fixtures",
-        parametros={
-            "h2h": f"{id_local}-{id_visitante}",
-            "last": cantidad
-        },
-        horas_vigencia=168
+    datos_guardados = leer_cache(cache_key)
+    if datos_guardados is not None:
+        return datos_guardados, "Base de datos"
+
+    datos_equipo, _ = consultar_ultimos_partidos(
+        id_local,
+        50
     )
+
+    enfrentamientos = []
+    for partido in datos_equipo.get("response", []):
+        equipos = partido.get("teams", {})
+        ids_partido = {
+            equipos.get("home", {}).get("id"),
+            equipos.get("away", {}).get("id")
+        }
+        if {id_local, id_visitante} == ids_partido:
+            enfrentamientos.append(partido)
+
+    enfrentamientos = enfrentamientos[-cantidad:]
+    datos = {
+        "response": enfrentamientos,
+        "results": len(enfrentamientos),
+        "errors": {}
+    }
+
+    if enfrentamientos:
+        guardar_cache(
+            cache_key=cache_key,
+            endpoint="h2h_local_filter",
+            parametros={
+                "home": id_local,
+                "away": id_visitante,
+                "last": cantidad
+            },
+            datos=datos,
+            horas_vigencia=168
+        )
+
+    return datos, "Football-Data"
 
 
 # =========================================================
@@ -1333,7 +1460,7 @@ if st.button(
 
         if datos.get("errors"):
             st.error(
-                f"API-Football devolvió un error: "
+                f"El proveedor de datos devolvió un error: "
                 f"{datos['errors']}"
             )
 
@@ -1581,7 +1708,7 @@ if "partidos" in st.session_state:
 
                 # 👇 NUEVO: bloque de debug
                 if modo_debug:
-                    with st.expander("🔎 DEBUG: respuesta cruda API-Football", expanded=True):
+                    with st.expander("🔎 DEBUG: respuesta cruda del proveedor", expanded=True):
                         st.write("**Local** — results:", datos_local.get("results"))
                         st.json(datos_local)
                         st.write("**Visitante** — results:", datos_visitante.get("results"))
