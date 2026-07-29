@@ -264,23 +264,21 @@ def consultar_con_cache(
 
     datos = respuesta.json()
 
-    datos = respuesta.json()
+    if datos.get("errors"):
+        return datos, "API-Football"
 
-if datos.get("errors"):
+    # No cachear respuestas vacías: podrían ser un problema temporal,
+    # no queremos "congelar" un resultado vacío por horas.
+    if datos.get("response"):
+        guardar_cache(
+            cache_key=cache_key,
+            endpoint=endpoint,
+            parametros=parametros,
+            datos=datos,
+            horas_vigencia=horas_vigencia
+        )
+
     return datos, "API-Football"
-
-# No cachear respuestas vacías: podrían ser un problema temporal,
-# no queremos "congelar" un resultado vacío por horas.
-if datos.get("response"):
-    guardar_cache(
-        cache_key=cache_key,
-        endpoint=endpoint,
-        parametros=parametros,
-        datos=datos,
-        horas_vigencia=horas_vigencia
-    )
-
-return datos, "API-Football"
 
 # =========================================================
 # CONSULTAS ESPECÍFICAS
