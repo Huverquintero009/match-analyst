@@ -251,10 +251,11 @@ def consultar_football_data(
     }
 
 
-def partidos_fecha_football_data(
-    fecha_consulta: str,
+def partidos_rango_football_data(
+    fecha_desde: str,
+    fecha_hasta: str,
 ) -> tuple[list[dict], str]:
-    cache_key = f"fd_matches_v3_{fecha_consulta}"
+    cache_key = f"fd_matches_v4_{fecha_desde}_{fecha_hasta}"
     guardado = leer_cache(cache_key)
 
     if guardado is not None:
@@ -263,8 +264,8 @@ def partidos_fecha_football_data(
     resultado = consultar_football_data(
         "/matches",
         {
-            "dateFrom": fecha_consulta,
-            "dateTo": fecha_consulta,
+            "dateFrom": fecha_desde,
+            "dateTo": fecha_hasta,
         },
     )
 
@@ -275,8 +276,8 @@ def partidos_fecha_football_data(
         cache_key=cache_key,
         endpoint="football-data:/matches",
         parametros={
-            "dateFrom": fecha_consulta,
-            "dateTo": fecha_consulta,
+            "dateFrom": fecha_desde,
+            "dateTo": fecha_hasta,
         },
         datos={"matches": resultado["matches"]},
         horas_vigencia=2,
@@ -1040,75 +1041,61 @@ def mostrar_equipo(
 
 
 # =========================================================
-# INTERFAZ: FECHA Y PARTIDOS
+# INTERFAZ: PARTIDOS DISPONIBLES EN LOS PRÓXIMOS 7 DÍAS
 # =========================================================
 
 hoy = fecha_colombia()
-
-opciones_fecha = {
-    "Hoy": hoy,
-    "Mañana": hoy + timedelta(days=1),
-    "Pasado mañana": hoy + timedelta(days=2),
-}
-
-dia = st.radio(
-    "Selecciona el día",
-    list(opciones_fecha.keys()),
-    horizontal=True,
-)
-
-fecha_seleccionada = opciones_fecha[dia]
+fecha_final = hoy + timedelta(days=7)
 
 st.write(
-    f"**Fecha seleccionada:** "
-    f"{fecha_seleccionada.strftime('%d/%m/%Y')}"
-)
-
-mostrar_solo_analizables = st.checkbox(
-    "Mostrar solo partidos con análisis disponible",
-    value=True,
+    f"**Ventana de búsqueda:** "
+    f"{hoy.strftime('%d/%m/%Y')} al "
+    f"{fecha_final.strftime('%d/%m/%Y')}"
 )
 
 if st.button(
-    "Buscar partidos",
+    "Buscar partidos analizables",
     type="primary",
     use_container_width=True,
 ):
-    with st.spinner("Consultando partidos disponibles..."):
-        partidos_fd, fuente_fd = partidos_fecha_football_data(
-            fecha_seleccionada.isoformat()
+    with st.spinner(
+        "Buscando partidos disponibles en los próximos 7 días..."
+    ):
+        partidos_fd, fuente_fd = partidos_rango_football_data(
+            hoy.isoformat(),
+            fecha_final.isoformat(),
         )
-
-        partidos_af = []
-        fuente_af = "No consultado"
-
-        if not mostrar_solo_analizables:
-            partidos_af, fuente_af = partidos_fecha_api_football(
-                fecha_seleccionada.isoformat()
-            )
 
         tabla = combinar_partidos(
             partidos_fd,
-            partidos_af,
+            [],
         )
 
     if tabla.empty:
         st.warning(
-            "No hay partidos analizables disponibles para "
-            "esta fecha con los planes actuales."
+            "Football-Data no devolvió partidos analizables "
+            "en los próximos 7 días para las competiciones "
+            "incluidas en tu plan."
         )
         st.caption(
-            f"Football-Data: {fuente_fd}"
+            f"Fuente consultada: {fuente_fd}"
         )
     else:
+        tabla["Día"] = pd.to_datetime(
+            tabla["Fecha original"],
+            utc=True,
+            errors="coerce",
+        ).dt.tz_convert(
+            "America/Bogota"
+        ).dt.strftime("%d/%m/%Y")
+
         st.session_state["partidos"] = tabla
         st.session_state["fuentes_fecha"] = (
-            f"Football-Data: {fuente_fd} | "
-            f"API-Football: {fuente_af}"
+            f"Football-Data: {fuente_fd}"
         )
 
         st.success(
-            f"Se encontraron {len(tabla)} partidos."
+            f"Se encontraron {len(tabla)} partidos analizables."
         )
 
 
@@ -1116,23 +1103,37 @@ if "partidos" in st.session_state:
     tabla = st.session_state["partidos"].copy()
 
     st.divider()
-    st.subheader("Partidos disponibles")
+    st.subheader("Partidos analizables")
     st.caption(
         st.session_state.get("fuentes_fecha", "")
     )
 
-    c1, c2 = st.columns(2)
+    c0, c1, c2 = st.columns(3)
+
+    with c0:
+        dias = sorted(
+            tabla["Día"].dropna().unique().tolist()
+        )
+        dia_filtro = st.selectbox(
+            "Filtrar por fecha",
+            ["Todas"] + dias,
+        )
+
+    filtrada = tabla.copy()
+
+    if dia_filtro != "Todas":
+        filtrada = filtrada[
+            filtrada["Día"] == dia_filtro
+        ]
 
     with c1:
         paises = sorted(
-            tabla["País"].dropna().unique().tolist()
+            filtrada["País"].dropna().unique().tolist()
         )
         pais = st.selectbox(
             "Filtrar por país",
             ["Todos"] + paises,
         )
-
-    filtrada = tabla.copy()
 
     if pais != "Todos":
         filtrada = filtrada[
@@ -1182,6 +1183,7 @@ if "partidos" in st.session_state:
         st.dataframe(
             filtrada[
                 [
+                    "Día",
                     "Fecha",
                     "País",
                     "Liga",
@@ -1198,7 +1200,7 @@ if "partidos" in st.session_state:
 
         opciones = [
             (
-                f"{indice} | {fila['Liga']} | "
+                f"{indice} | {fila['Día']} | {fila['Liga']} | "
                 f"{fila['Local']} vs {fila['Visitante']}"
             )
             for indice, fila in filtrada.iterrows()
@@ -1249,149 +1251,141 @@ if "partidos" in st.session_state:
         st.write(f"**País:** {partido['País']}")
         st.write(f"**Proveedor:** {partido['Proveedor']}")
 
-        if partido["Análisis"] != "Disponible":
-            st.info(
-                "Este partido puede mostrarse, pero el plan "
-                "actual no ofrece historial suficiente para "
-                "generar un análisis responsable."
+        if st.button(
+            "Analizar partido",
+            type="primary",
+            use_container_width=True,
+        ):
+            progreso = st.progress(0)
+            mensaje = st.empty()
+
+            mensaje.write(
+                "Consultando historial del local..."
             )
-        else:
-            if st.button(
-                "Analizar partido",
-                type="primary",
-                use_container_width=True,
-            ):
-                progreso = st.progress(0)
-                mensaje = st.empty()
+            progreso.progress(20)
 
-                mensaje.write(
-                    "Consultando historial del local..."
-                )
-                progreso.progress(20)
-
-                partidos_local, fuente_local = (
-                    historial_equipo_football_data(
-                        int(partido["ID local"]),
-                        10,
-                    )
-                )
-
-                mensaje.write(
-                    "Consultando historial del visitante..."
-                )
-                progreso.progress(45)
-
-                partidos_visitante, fuente_visitante = (
-                    historial_equipo_football_data(
-                        int(partido["ID visitante"]),
-                        10,
-                    )
-                )
-
-                mensaje.write(
-                    "Buscando enfrentamientos directos..."
-                )
-                progreso.progress(65)
-
-                partidos_h2h, fuente_h2h = h2h_football_data(
+            partidos_local, fuente_local = (
+                historial_equipo_football_data(
                     int(partido["ID local"]),
+                    10,
+                )
+            )
+
+            mensaje.write(
+                "Consultando historial del visitante..."
+            )
+            progreso.progress(45)
+
+            partidos_visitante, fuente_visitante = (
+                historial_equipo_football_data(
                     int(partido["ID visitante"]),
                     10,
                 )
+            )
 
-                tabla_local, resumen_local = procesar_historial_fd(
-                    partidos_local,
-                    int(partido["ID local"]),
-                )
+            mensaje.write(
+                "Buscando enfrentamientos directos..."
+            )
+            progreso.progress(65)
 
-                tabla_visitante, resumen_visitante = (
-                    procesar_historial_fd(
-                        partidos_visitante,
-                        int(partido["ID visitante"]),
-                    )
-                )
+            partidos_h2h, fuente_h2h = h2h_football_data(
+                int(partido["ID local"]),
+                int(partido["ID visitante"]),
+                10,
+            )
 
-                tabla_h2h, resumen_h2h = procesar_h2h_fd(
-                    partidos_h2h,
-                    int(partido["ID local"]),
+            tabla_local, resumen_local = procesar_historial_fd(
+                partidos_local,
+                int(partido["ID local"]),
+            )
+
+            tabla_visitante, resumen_visitante = (
+                procesar_historial_fd(
+                    partidos_visitante,
                     int(partido["ID visitante"]),
                 )
+            )
 
-                if resumen_local is None or resumen_visitante is None:
-                    progreso.empty()
-                    mensaje.empty()
+            tabla_h2h, resumen_h2h = procesar_h2h_fd(
+                partidos_h2h,
+                int(partido["ID local"]),
+                int(partido["ID visitante"]),
+            )
 
-                    st.warning(
-                        "Este partido aparece en el calendario, "
-                        "pero Football-Data no entregó suficientes "
-                        "resultados finalizados para ambos equipos. "
-                        "Prueba otro partido."
+            if resumen_local is None or resumen_visitante is None:
+                progreso.empty()
+                mensaje.empty()
+
+                st.warning(
+                    "Este partido aparece en el calendario, "
+                    "pero no hay suficientes resultados finalizados "
+                    "para ambos equipos. Prueba otro partido."
+                )
+            else:
+                mensaje.write(
+                    "Calculando probabilidades..."
+                )
+                progreso.progress(82)
+
+                probabilidades = calcular_probabilidades(
+                    resumen_local,
+                    resumen_visitante,
+                )
+
+                probabilidades = combinar_tendencias(
+                    probabilidades,
+                    resumen_local,
+                    resumen_visitante,
+                    resumen_h2h,
+                )
+
+                principal, alternativa, confianza = (
+                    generar_recomendacion(
+                        probabilidades
                     )
-                else:
-                    mensaje.write(
-                        "Calculando probabilidades..."
-                    )
-                    progreso.progress(82)
+                )
 
-                    probabilidades = calcular_probabilidades(
-                        resumen_local,
-                        resumen_visitante,
-                    )
+                tendencias = generar_tendencias(
+                    partido["Local"],
+                    partido["Visitante"],
+                    resumen_local,
+                    resumen_visitante,
+                    resumen_h2h,
+                )
 
-                    probabilidades = combinar_tendencias(
-                        probabilidades,
-                        resumen_local,
-                        resumen_visitante,
-                        resumen_h2h,
-                    )
+                texto = generar_texto(
+                    partido["Local"],
+                    partido["Visitante"],
+                    resumen_local,
+                    resumen_visitante,
+                    probabilidades,
+                    principal,
+                    resumen_h2h,
+                )
 
-                    principal, alternativa, confianza = (
-                        generar_recomendacion(
-                            probabilidades
-                        )
-                    )
+                st.session_state["analisis"] = {
+                    "partido": partido.to_dict(),
+                    "tabla_local": tabla_local,
+                    "tabla_visitante": tabla_visitante,
+                    "tabla_h2h": tabla_h2h,
+                    "resumen_local": resumen_local,
+                    "resumen_visitante": resumen_visitante,
+                    "resumen_h2h": resumen_h2h,
+                    "probabilidades": probabilidades,
+                    "principal": principal,
+                    "alternativa": alternativa,
+                    "confianza": confianza,
+                    "tendencias": tendencias,
+                    "texto": texto,
+                    "fuentes": {
+                        "local": fuente_local,
+                        "visitante": fuente_visitante,
+                        "h2h": fuente_h2h,
+                    },
+                }
 
-                    tendencias = generar_tendencias(
-                        partido["Local"],
-                        partido["Visitante"],
-                        resumen_local,
-                        resumen_visitante,
-                        resumen_h2h,
-                    )
-
-                    texto = generar_texto(
-                        partido["Local"],
-                        partido["Visitante"],
-                        resumen_local,
-                        resumen_visitante,
-                        probabilidades,
-                        principal,
-                        resumen_h2h,
-                    )
-
-                    st.session_state["analisis"] = {
-                        "partido": partido.to_dict(),
-                        "tabla_local": tabla_local,
-                        "tabla_visitante": tabla_visitante,
-                        "tabla_h2h": tabla_h2h,
-                        "resumen_local": resumen_local,
-                        "resumen_visitante": resumen_visitante,
-                        "resumen_h2h": resumen_h2h,
-                        "probabilidades": probabilidades,
-                        "principal": principal,
-                        "alternativa": alternativa,
-                        "confianza": confianza,
-                        "tendencias": tendencias,
-                        "texto": texto,
-                        "fuentes": {
-                            "local": fuente_local,
-                            "visitante": fuente_visitante,
-                            "h2h": fuente_h2h,
-                        },
-                    }
-
-                    progreso.progress(100)
-                    mensaje.success("Análisis completado.")
+                progreso.progress(100)
+                mensaje.success("Análisis completado.")
 
 
 # =========================================================
