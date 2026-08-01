@@ -378,8 +378,10 @@ def adaptar_partido_football_data(partido: dict) -> dict:
             }
         },
         "league": {
+            "id": competicion.get("id"),
             "name": competicion.get("name"),
-            "country": area.get("name")
+            "country": area.get("name"),
+            "season": (partido.get("season") or {}).get("startDate", "")[:4]
         },
         "teams": {
             "home": {
@@ -576,13 +578,18 @@ def _ordenar_y_recortar_finalizados(datos: dict, cantidad: int) -> dict:
 def consultar_ultimos_partidos(
     id_equipo: int,
     cantidad: int = 10,
-    proveedor: str = "API-Football"
+    proveedor: str = "API-Football",
+    id_liga: int | None = None,
+    temporada: int | None = None
 ):
-    """Obtiene los últimos partidos terminados sin usar el parámetro `last`,
-    ya que API-Football lo bloquea en el plan gratuito.
+    """Obtiene partidos terminados del equipo.
+
+    En API-Football Free evitamos `last` y consultamos la MISMA liga y
+    temporada del partido seleccionado. Esto evita pedir temporadas antiguas
+    no incluidas en el plan gratuito.
     """
     if proveedor == "Football-Data":
-        cache_key = f"v3_football_data_team_{id_equipo}_recent_{cantidad}"
+        cache_key = f"v4_football_data_team_{id_equipo}_recent_{cantidad}"
         datos_guardados = leer_cache(cache_key)
         if datos_guardados is not None:
             return datos_guardados, "Base de datos"
@@ -602,27 +609,35 @@ def consultar_ultimos_partidos(
             guardar_cache(
                 cache_key=cache_key,
                 endpoint=f"football_data:/teams/{id_equipo}/matches",
-                parametros={
-                    "status": "FINISHED",
-                    "dateFrom": (hoy_colombia() - timedelta(days=730)).isoformat(),
-                    "dateTo": hoy_colombia().isoformat()
-                },
+                parametros={"status": "FINISHED"},
                 datos=datos,
                 horas_vigencia=12
             )
         return datos, "Football-Data"
 
-    cache_key = f"v3_api_football_team_{id_equipo}_recent_{cantidad}"
+    if not id_liga or not temporada:
+        return {
+            "response": [],
+            "results": 0,
+            "errors": {
+                "analysis": "Faltan el ID de liga o la temporada del partido."
+            },
+            "_provider": "API-Football"
+        }, "API-Football"
+
+    cache_key = (
+        f"v4_api_football_team_{id_equipo}_league_{id_liga}_"
+        f"season_{temporada}_{cantidad}"
+    )
     datos_guardados = leer_cache(cache_key)
     if datos_guardados is not None:
         return datos_guardados, "Base de datos"
 
-    fecha_hasta = hoy_colombia()
-    fecha_desde = fecha_hasta - timedelta(days=730)
     parametros = {
         "team": id_equipo,
-        "from": fecha_desde.isoformat(),
-        "to": fecha_hasta.isoformat(),
+        "league": id_liga,
+        "season": temporada,
+        "status": "FT-AET-PEN",
         "timezone": "America/Bogota"
     }
 
@@ -639,7 +654,6 @@ def consultar_ultimos_partidos(
             horas_vigencia=12
         )
     return datos, "API-Football"
-
 
 def consultar_enfrentamientos(
     id_local: int,
@@ -696,12 +710,8 @@ def consultar_enfrentamientos(
     if datos_guardados is not None:
         return datos_guardados, "Base de datos"
 
-    fecha_hasta = hoy_colombia()
-    fecha_desde = fecha_hasta - timedelta(days=1460)
     parametros = {
         "h2h": f"{id_local}-{id_visitante}",
-        "from": fecha_desde.isoformat(),
-        "to": fecha_hasta.isoformat(),
         "timezone": "America/Bogota"
     }
 
@@ -743,6 +753,8 @@ def construir_tabla_partidos(datos_api: dict) -> pd.DataFrame:
                 fixture.get("date")
             ),
             "País": liga.get("country"),
+            "ID liga": liga.get("id"),
+            "Temporada": liga.get("season"),
             "Liga": liga.get("name"),
             "Local": local.get("name"),
             "Visitante": visitante.get("name"),
@@ -1829,7 +1841,9 @@ if "partidos" in st.session_state:
                     consultar_ultimos_partidos(
                         int(partido["ID local"]),
                         10,
-                        partido.get("Proveedor", "API-Football")
+                        partido.get("Proveedor", "API-Football"),
+                        int(partido["ID liga"]) if pd.notna(partido.get("ID liga")) else None,
+                        int(partido["Temporada"]) if pd.notna(partido.get("Temporada")) else None
                     )
                 )
 
@@ -1842,7 +1856,9 @@ if "partidos" in st.session_state:
                     consultar_ultimos_partidos(
                         int(partido["ID visitante"]),
                         10,
-                        partido.get("Proveedor", "API-Football")
+                        partido.get("Proveedor", "API-Football"),
+                        int(partido["ID liga"]) if pd.notna(partido.get("ID liga")) else None,
+                        int(partido["Temporada"]) if pd.notna(partido.get("Temporada")) else None
                     )
                 )
 
@@ -1895,14 +1911,21 @@ if "partidos" in st.session_state:
                     int(partido["ID visitante"])
                 )
 
-                if (
-                    resumen_local is None
-                    or resumen_visitante is None
-                ):
+                if resumen_local is None or resumen_visitante is None:
                     st.error(
-                        "No hay suficientes partidos "
-                        "finalizados para generar el análisis."
+                        "No fue posible construir la forma reciente de uno o ambos equipos."
                     )
+                    st.write(
+                        f"Liga ID: {partido.get('ID liga')} | "
+                        f"Temporada: {partido.get('Temporada')} | "
+                        f"Proveedor: {partido.get('Proveedor')}"
+                    )
+                    if resumen_local is None:
+                        st.write(f"**{partido['Local']}**")
+                        st.json(datos_local)
+                    if resumen_visitante is None:
+                        st.write(f"**{partido['Visitante']}**")
+                        st.json(datos_visitante)
                     st.stop()
 
                 estado.write(
