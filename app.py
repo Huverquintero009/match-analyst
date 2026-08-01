@@ -413,8 +413,44 @@ def adaptar_respuesta_football_data(datos: dict) -> dict:
 
 
 # =========================================================
-# CONSULTAS A FOOTBALL-DATA
+# CONSULTAS A LOS DOS PROVEEDORES
 # =========================================================
+
+def consultar_api_football(
+    endpoint: str,
+    parametros: dict | None = None
+) -> dict:
+    """Consulta API-Football y devuelve su formato original."""
+    if not API_FOOTBALL_KEY:
+        return {
+            "response": [],
+            "results": 0,
+            "errors": {"api_football": "No hay API key configurada."}
+        }
+
+    try:
+        respuesta = requests.get(
+            f"{BASE_URL}{endpoint}",
+            headers=HEADERS_API,
+            params=parametros or {},
+            timeout=30
+        )
+        respuesta.raise_for_status()
+        datos = respuesta.json()
+    except Exception as error:
+        return {
+            "response": [],
+            "results": 0,
+            "errors": {"api_football": str(error)}
+        }
+
+    if datos.get("errors"):
+        return datos
+
+    datos.setdefault("response", [])
+    datos.setdefault("results", len(datos["response"]))
+    return datos
+
 
 def consultar_football_data(
     endpoint: str,
@@ -430,9 +466,7 @@ def consultar_football_data(
     try:
         datos = respuesta.json()
     except ValueError:
-        datos = {
-            "message": respuesta.text[:500]
-        }
+        datos = {"message": respuesta.text[:500]}
 
     if respuesta.status_code != 200:
         mensaje = (
@@ -449,18 +483,47 @@ def consultar_football_data(
     return adaptar_respuesta_football_data(datos)
 
 
+def marcar_proveedor(datos: dict, proveedor: str) -> dict:
+    datos = dict(datos)
+    datos["_provider"] = proveedor
+    for partido in datos.get("response", []):
+        partido["_provider"] = proveedor
+    return datos
+
+
 # =========================================================
-# CONSULTAS ESPECÍFICAS
+# CONSULTAS ESPECÍFICAS CON FALLBACK
 # =========================================================
 
 def consultar_partidos_fecha(fecha_consulta: str):
-    cache_key = f"football_data_matches_{fecha_consulta}"
+    cache_key = f"multi_matches_{fecha_consulta}"
     datos_guardados = leer_cache(cache_key)
 
     if datos_guardados is not None:
-        return datos_guardados, "Base de datos"
+        return datos_guardados, datos_guardados.get("_provider", "Base de datos")
 
-    datos = consultar_football_data(
+    # 1. Proveedor principal: API-Football
+    datos_api = consultar_api_football(
+        "/fixtures",
+        {
+            "date": fecha_consulta,
+            "timezone": "America/Bogota"
+        }
+    )
+
+    if not datos_api.get("errors") and datos_api.get("response"):
+        datos_api = marcar_proveedor(datos_api, "API-Football")
+        guardar_cache(
+            cache_key=cache_key,
+            endpoint="api_football:/fixtures",
+            parametros={"date": fecha_consulta, "timezone": "America/Bogota"},
+            datos=datos_api,
+            horas_vigencia=2
+        )
+        return datos_api, "API-Football"
+
+    # 2. Respaldo: Football-Data
+    datos_fd = consultar_football_data(
         "/matches",
         {
             "dateFrom": fecha_consulta,
@@ -468,107 +531,142 @@ def consultar_partidos_fecha(fecha_consulta: str):
         }
     )
 
-    if datos.get("response"):
+    if not datos_fd.get("errors") and datos_fd.get("response"):
+        datos_fd = marcar_proveedor(datos_fd, "Football-Data")
         guardar_cache(
             cache_key=cache_key,
-            endpoint="/matches",
-            parametros={
-                "dateFrom": fecha_consulta,
-                "dateTo": fecha_consulta
-            },
-            datos=datos,
+            endpoint="football_data:/matches",
+            parametros={"dateFrom": fecha_consulta, "dateTo": fecha_consulta},
+            datos=datos_fd,
             horas_vigencia=2
         )
+        return datos_fd, "Football-Data"
 
-    return datos, "Football-Data"
+    errores = {
+        "API-Football": datos_api.get("errors", {}),
+        "Football-Data": datos_fd.get("errors", {})
+    }
+    return {"response": [], "results": 0, "errors": errores}, "Sin proveedor"
 
 
 def consultar_ultimos_partidos(
     id_equipo: int,
-    cantidad: int = 10
+    cantidad: int = 10,
+    proveedor: str = "API-Football"
 ):
-    cache_key = f"football_data_team_{id_equipo}_last_{cantidad}"
-    datos_guardados = leer_cache(cache_key)
+    if proveedor == "Football-Data":
+        cache_key = f"football_data_team_{id_equipo}_last_{cantidad}"
+        datos_guardados = leer_cache(cache_key)
+        if datos_guardados is not None:
+            return datos_guardados, "Base de datos"
 
+        datos = consultar_football_data(
+            f"/teams/{id_equipo}/matches",
+            {"status": "FINISHED", "limit": cantidad}
+        )
+        if datos.get("response"):
+            datos["response"] = datos["response"][-cantidad:]
+            datos["results"] = len(datos["response"])
+            datos = marcar_proveedor(datos, "Football-Data")
+            guardar_cache(
+                cache_key=cache_key,
+                endpoint=f"football_data:/teams/{id_equipo}/matches",
+                parametros={"status": "FINISHED", "limit": cantidad},
+                datos=datos,
+                horas_vigencia=12
+            )
+        return datos, "Football-Data"
+
+    cache_key = f"api_football_team_{id_equipo}_last_{cantidad}"
+    datos_guardados = leer_cache(cache_key)
     if datos_guardados is not None:
         return datos_guardados, "Base de datos"
 
-    datos = consultar_football_data(
-        f"/teams/{id_equipo}/matches",
-        {
-            "status": "FINISHED",
-            "limit": cantidad
-        }
+    datos = consultar_api_football(
+        "/fixtures",
+        {"team": id_equipo, "last": cantidad}
     )
-
     if datos.get("response"):
-        datos["response"] = datos["response"][-cantidad:]
-        datos["results"] = len(datos["response"])
+        datos = marcar_proveedor(datos, "API-Football")
         guardar_cache(
             cache_key=cache_key,
-            endpoint=f"/teams/{id_equipo}/matches",
-            parametros={
-                "status": "FINISHED",
-                "limit": cantidad
-            },
+            endpoint="api_football:/fixtures",
+            parametros={"team": id_equipo, "last": cantidad},
             datos=datos,
             horas_vigencia=12
         )
-
-    return datos, "Football-Data"
+    return datos, "API-Football"
 
 
 def consultar_enfrentamientos(
     id_local: int,
     id_visitante: int,
-    cantidad: int = 10
+    cantidad: int = 10,
+    proveedor: str = "API-Football"
 ):
     ids_ordenados = sorted([id_local, id_visitante])
+
+    if proveedor == "Football-Data":
+        cache_key = (
+            f"football_data_h2h_{ids_ordenados[0]}_"
+            f"{ids_ordenados[1]}_last_{cantidad}"
+        )
+        datos_guardados = leer_cache(cache_key)
+        if datos_guardados is not None:
+            return datos_guardados, "Base de datos"
+
+        datos_equipo, _ = consultar_ultimos_partidos(
+            id_local, 50, "Football-Data"
+        )
+        enfrentamientos = []
+        for partido in datos_equipo.get("response", []):
+            equipos = partido.get("teams", {})
+            ids_partido = {
+                equipos.get("home", {}).get("id"),
+                equipos.get("away", {}).get("id")
+            }
+            if {id_local, id_visitante} == ids_partido:
+                enfrentamientos.append(partido)
+
+        enfrentamientos = enfrentamientos[-cantidad:]
+        datos = {
+            "response": enfrentamientos,
+            "results": len(enfrentamientos),
+            "errors": {},
+            "_provider": "Football-Data"
+        }
+        if enfrentamientos:
+            guardar_cache(
+                cache_key=cache_key,
+                endpoint="football_data:h2h_local_filter",
+                parametros={"home": id_local, "away": id_visitante, "last": cantidad},
+                datos=datos,
+                horas_vigencia=168
+            )
+        return datos, "Football-Data"
+
     cache_key = (
-        f"football_data_h2h_{ids_ordenados[0]}_"
+        f"api_football_h2h_{ids_ordenados[0]}_"
         f"{ids_ordenados[1]}_last_{cantidad}"
     )
-
     datos_guardados = leer_cache(cache_key)
     if datos_guardados is not None:
         return datos_guardados, "Base de datos"
 
-    datos_equipo, _ = consultar_ultimos_partidos(
-        id_local,
-        50
+    datos = consultar_api_football(
+        "/fixtures",
+        {"h2h": f"{id_local}-{id_visitante}", "last": cantidad}
     )
-
-    enfrentamientos = []
-    for partido in datos_equipo.get("response", []):
-        equipos = partido.get("teams", {})
-        ids_partido = {
-            equipos.get("home", {}).get("id"),
-            equipos.get("away", {}).get("id")
-        }
-        if {id_local, id_visitante} == ids_partido:
-            enfrentamientos.append(partido)
-
-    enfrentamientos = enfrentamientos[-cantidad:]
-    datos = {
-        "response": enfrentamientos,
-        "results": len(enfrentamientos),
-        "errors": {}
-    }
-
-    if enfrentamientos:
+    if datos.get("response"):
+        datos = marcar_proveedor(datos, "API-Football")
         guardar_cache(
             cache_key=cache_key,
-            endpoint="h2h_local_filter",
-            parametros={
-                "home": id_local,
-                "away": id_visitante,
-                "last": cantidad
-            },
+            endpoint="api_football:/fixtures",
+            parametros={"h2h": f"{id_local}-{id_visitante}", "last": cantidad},
             datos=datos,
             horas_vigencia=168
         )
-
-    return datos, "Football-Data"
+    return datos, "API-Football"
 
 
 # =========================================================
@@ -577,6 +675,7 @@ def consultar_enfrentamientos(
 
 def construir_tabla_partidos(datos_api: dict) -> pd.DataFrame:
     registros = []
+    proveedor_raiz = datos_api.get("_provider", "Desconocido")
 
     for elemento in datos_api.get("response", []):
         fixture = elemento.get("fixture", {})
@@ -602,7 +701,8 @@ def construir_tabla_partidos(datos_api: dict) -> pd.DataFrame:
             "ID local": local.get("id"),
             "ID visitante": visitante.get("id"),
             "Logo local": local.get("logo"),
-            "Logo visitante": visitante.get("logo")
+            "Logo visitante": visitante.get("logo"),
+            "Proveedor": elemento.get("_provider", proveedor_raiz)
         })
 
     return pd.DataFrame(registros)
@@ -1460,7 +1560,7 @@ if st.button(
 
         if datos.get("errors"):
             st.error(
-                f"El proveedor de datos devolvió un error: "
+                f"Los proveedores devolvieron un error: "
                 f"{datos['errors']}"
             )
 
@@ -1677,7 +1777,8 @@ if "partidos" in st.session_state:
                 datos_local, fuente_local = (
                     consultar_ultimos_partidos(
                         int(partido["ID local"]),
-                        10
+                        10,
+                        partido.get("Proveedor", "API-Football")
                     )
                 )
 
@@ -1689,7 +1790,8 @@ if "partidos" in st.session_state:
                 datos_visitante, fuente_visitante = (
                     consultar_ultimos_partidos(
                         int(partido["ID visitante"]),
-                        10
+                        10,
+                        partido.get("Proveedor", "API-Football")
                     )
                 )
 
@@ -1702,7 +1804,8 @@ if "partidos" in st.session_state:
                     consultar_enfrentamientos(
                         int(partido["ID local"]),
                         int(partido["ID visitante"]),
-                        10
+                        10,
+                        partido.get("Proveedor", "API-Football")
                     )
                 )
 
