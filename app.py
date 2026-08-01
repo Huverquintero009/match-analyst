@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
-import math
 
+import math
 import pandas as pd
 import requests
 import streamlit as st
@@ -15,17 +15,14 @@ from supabase import Client, create_client
 st.set_page_config(
     page_title="Match Analyst",
     page_icon="⚽",
-    layout="wide",
+    layout="wide"
 )
 
 st.title("⚽ Match Analyst — Beta")
 st.caption(
-    "Consulta los partidos de hoy, mañana o pasado mañana "
-    "y analiza la forma reciente disponible de ambos equipos."
+    "Partidos, estadísticas, tendencias y recomendaciones "
+    "basadas en datos."
 )
-
-ZONA_COLOMBIA = ZoneInfo("America/Bogota")
-FOOTBALL_DATA_URL = "https://api.football-data.org/v4"
 
 
 # =========================================================
@@ -33,51 +30,118 @@ FOOTBALL_DATA_URL = "https://api.football-data.org/v4"
 # =========================================================
 
 try:
-    FOOTBALL_DATA_API_KEY = str(
-        st.secrets["FOOTBALL_DATA_API_KEY"]
-    ).strip()
-
-    SUPABASE_URL = str(
-        st.secrets["SUPABASE_URL"]
-    ).strip()
-
-    SUPABASE_SECRET_KEY = str(
-        st.secrets["SUPABASE_SECRET_KEY"]
-    ).strip()
+    API_FOOTBALL_KEY = st.secrets["API_FOOTBALL_KEY"]
+    SUPABASE_URL = st.secrets["SUPABASE_URL"]
+    SUPABASE_SECRET_KEY = st.secrets["SUPABASE_SECRET_KEY"]
 
 except KeyError as error:
     st.error(
-        "Falta una credencial en Streamlit Secrets: "
-        f"{error}"
+        "Falta una credencial en Streamlit Secrets. "
+        f"Credencial faltante: {error}"
     )
     st.stop()
 
 
-HEADERS_FOOTBALL_DATA = {
-    "X-Auth-Token": FOOTBALL_DATA_API_KEY
-}
-
-
 # =========================================================
-# SUPABASE
+# CONEXIONES
 # =========================================================
 
 try:
     supabase: Client = create_client(
         SUPABASE_URL,
-        SUPABASE_SECRET_KEY,
+        SUPABASE_SECRET_KEY
     )
+
 except Exception as error:
-    st.error("No fue posible conectar con Supabase.")
+    st.error("No fue posible iniciar Supabase.")
     st.exception(error)
     st.stop()
 
+
+BASE_URL = "https://v3.football.api-sports.io"
+
+HEADERS_API = {
+    "x-apisports-key": API_FOOTBALL_KEY
+}
+
+ZONA_COLOMBIA = ZoneInfo("America/Bogota")
+
+ESTADOS_FINALIZADOS = {
+    "FT",
+    "AET",
+    "PEN"
+}
+
+
+# =========================================================
+# FUNCIONES DE FECHA
+# =========================================================
 
 def ahora_utc() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def hoy_colombia():
+    return datetime.now(ZONA_COLOMBIA).date()
+
+
+def convertir_fecha_supabase(fecha_texto: str) -> datetime:
+    return datetime.fromisoformat(
+        fecha_texto.replace("Z", "+00:00")
+    )
+
+
+def formatear_fecha_partido(fecha_texto: str) -> str:
+    try:
+        fecha = datetime.fromisoformat(
+            fecha_texto.replace("Z", "+00:00")
+        )
+
+        fecha_colombia = fecha.astimezone(ZONA_COLOMBIA)
+
+        return fecha_colombia.strftime(
+            "%d/%m/%Y %I:%M %p"
+        )
+
+    except Exception:
+        return fecha_texto or "Sin fecha"
+
+
+# =========================================================
+# SUPABASE: COMPROBAR CONEXIÓN
+# =========================================================
+
+def comprobar_supabase() -> bool:
+    try:
+        (
+            supabase
+            .table("api_cache")
+            .select("id")
+            .limit(1)
+            .execute()
+        )
+
+        return True
+
+    except Exception:
+        return False
+
+
+if comprobar_supabase():
+    st.sidebar.success("✅ Base de datos conectada")
+else:
+    st.sidebar.error("❌ No se pudo conectar con Supabase")
+
+
+# =========================================================
+# SUPABASE: LEER Y GUARDAR CACHÉ
+# =========================================================
+
 def leer_cache(cache_key: str):
+    """
+    Busca una respuesta vigente en Supabase.
+    """
+
     try:
         resultado = (
             supabase
@@ -92,8 +156,9 @@ def leer_cache(cache_key: str):
             return None
 
         registro = resultado.data[0]
-        vencimiento = datetime.fromisoformat(
-            registro["expires_at"].replace("Z", "+00:00")
+
+        vencimiento = convertir_fecha_supabase(
+            registro["expires_at"]
         )
 
         if vencimiento <= ahora_utc():
@@ -101,7 +166,10 @@ def leer_cache(cache_key: str):
 
         return registro["response_data"]
 
-    except Exception:
+    except Exception as error:
+        st.sidebar.caption(
+            f"Error leyendo caché: {error}"
+        )
         return None
 
 
@@ -110,8 +178,12 @@ def guardar_cache(
     endpoint: str,
     parametros: dict,
     datos: dict,
-    horas_vigencia: int,
-) -> None:
+    horas_vigencia: int
+) -> bool:
+    """
+    Inserta o actualiza una respuesta en api_cache.
+    """
+
     creado = ahora_utc()
     vence = creado + timedelta(hours=horas_vigencia)
 
@@ -121,230 +193,219 @@ def guardar_cache(
         "parameters": parametros,
         "response_data": datos,
         "created_at": creado.isoformat(),
-        "expires_at": vence.isoformat(),
+        "expires_at": vence.isoformat()
     }
 
     try:
-        (
-            supabase
-            .table("api_cache")
-            .upsert(
-                registro,
-                on_conflict="cache_key",
-            )
-            .execute()
-        )
-    except Exception:
-        pass
-
-
-def comprobar_supabase() -> bool:
-    try:
-        (
+        existente = (
             supabase
             .table("api_cache")
             .select("id")
+            .eq("cache_key", cache_key)
             .limit(1)
             .execute()
         )
+
+        if existente.data:
+            (
+                supabase
+                .table("api_cache")
+                .update(registro)
+                .eq("cache_key", cache_key)
+                .execute()
+            )
+        else:
+            (
+                supabase
+                .table("api_cache")
+                .insert(registro)
+                .execute()
+            )
+
         return True
-    except Exception:
+
+    except Exception as error:
+        st.sidebar.caption(
+            f"Error guardando caché: {error}"
+        )
         return False
 
 
-if comprobar_supabase():
-    st.sidebar.success("✅ Base de datos conectada")
-else:
-    st.sidebar.warning("⚠️ Supabase no disponible")
-
-
 # =========================================================
-# UTILIDADES
+# CONSULTA GENERAL INTELIGENTE
 # =========================================================
 
-def hoy_colombia():
-    return datetime.now(ZONA_COLOMBIA).date()
-
-
-def formatear_fecha(fecha_texto: str | None) -> str:
-    if not fecha_texto:
-        return "Sin fecha"
-
-    try:
-        fecha = datetime.fromisoformat(
-            fecha_texto.replace("Z", "+00:00")
-        )
-
-        return fecha.astimezone(
-            ZONA_COLOMBIA
-        ).strftime("%d/%m/%Y %I:%M %p")
-
-    except Exception:
-        return fecha_texto
-
-
-def peticion_football_data(
+def consultar_con_cache(
+    cache_key: str,
     endpoint: str,
-    parametros: dict | None = None,
-) -> tuple[dict, str | None]:
-    try:
-        respuesta = requests.get(
-            f"{FOOTBALL_DATA_URL}{endpoint}",
-            headers=HEADERS_FOOTBALL_DATA,
-            params=parametros or {},
-            timeout=30,
-        )
-    except requests.exceptions.Timeout:
-        return {}, "Football-Data tardó demasiado en responder."
-    except requests.exceptions.RequestException as error:
-        return {}, f"No fue posible conectar con Football-Data: {error}"
+    parametros: dict,
+    horas_vigencia: int
+):
+    """
+    1. Busca en Supabase.
+    2. Si no encuentra datos vigentes, consulta API-Football.
+    3. Guarda la nueva respuesta.
+    """
 
-    try:
-        datos = respuesta.json()
-    except ValueError:
-        return {}, "Football-Data devolvió una respuesta inválida."
+    datos_guardados = leer_cache(cache_key)
 
-    if respuesta.status_code != 200:
-        mensaje = (
-            datos.get("message")
-            or datos.get("error")
-            or f"HTTP {respuesta.status_code}"
-        )
-        return {}, mensaje
+    if datos_guardados is not None:
+        return datos_guardados, "Base de datos"
 
-    return datos, None
-
-
-# =========================================================
-# PARTIDOS POR FECHA
-# =========================================================
-
-def consultar_partidos_fecha(
-    fecha_consulta: str,
-) -> tuple[list[dict], str]:
-    cache_key = f"beta_fecha_{fecha_consulta}"
-    guardado = leer_cache(cache_key)
-
-    if guardado is not None:
-        return guardado.get("matches", []), "Base de datos"
-
-    datos, error = peticion_football_data(
-        "/matches",
-        {
-            "dateFrom": fecha_consulta,
-            "dateTo": fecha_consulta,
-        },
+    respuesta = requests.get(
+        f"{BASE_URL}{endpoint}",
+        headers=HEADERS_API,
+        params=parametros,
+        timeout=30
     )
 
-    if error:
-        return [], error
+    respuesta.raise_for_status()
 
-    partidos = datos.get("matches", [])
+    datos = respuesta.json()
+
+    if datos.get("errors"):
+        return datos, "API-Football"
 
     guardar_cache(
         cache_key=cache_key,
-        endpoint="football-data:/matches",
-        parametros={
-            "dateFrom": fecha_consulta,
-            "dateTo": fecha_consulta,
-        },
-        datos={"matches": partidos},
-        horas_vigencia=2,
+        endpoint=endpoint,
+        parametros=parametros,
+        datos=datos,
+        horas_vigencia=horas_vigencia
     )
 
-    return partidos, "Football-Data"
+    return datos, "API-Football"
 
 
-def construir_tabla_partidos(
-    partidos: list[dict],
-) -> pd.DataFrame:
+# =========================================================
+# CONSULTAS ESPECÍFICAS
+# =========================================================
+
+def consultar_partidos_fecha(fecha_consulta: str):
+    return consultar_con_cache(
+        cache_key=f"fixtures_date_{fecha_consulta}",
+        endpoint="/fixtures",
+        parametros={
+            "date": fecha_consulta,
+            "timezone": "America/Bogota"
+        },
+        horas_vigencia=2
+    )
+
+
+def consultar_ultimos_partidos(
+    id_equipo: int,
+    cantidad: int = 10
+):
+    return consultar_con_cache(
+        cache_key=f"team_{id_equipo}_last_{cantidad}",
+        endpoint="/fixtures",
+        parametros={
+            "team": id_equipo,
+            "last": cantidad
+        },
+        horas_vigencia=12
+    )
+
+
+def consultar_enfrentamientos(
+    id_local: int,
+    id_visitante: int,
+    cantidad: int = 10
+):
+    ids_ordenados = sorted(
+        [id_local, id_visitante]
+    )
+
+    cache_key = (
+        f"h2h_{ids_ordenados[0]}_"
+        f"{ids_ordenados[1]}_last_{cantidad}"
+    )
+
+    return consultar_con_cache(
+        cache_key=cache_key,
+        endpoint="/fixtures",
+        parametros={
+            "h2h": f"{id_local}-{id_visitante}",
+            "last": cantidad
+        },
+        horas_vigencia=168
+    )
+
+
+# =========================================================
+# CONSTRUIR TABLA DE PARTIDOS DISPONIBLES
+# =========================================================
+
+def construir_tabla_partidos(datos_api: dict) -> pd.DataFrame:
     registros = []
 
-    for partido in partidos:
-        local = partido.get("homeTeam") or {}
-        visitante = partido.get("awayTeam") or {}
-        competicion = partido.get("competition") or {}
-        area = partido.get("area") or {}
+    for elemento in datos_api.get("response", []):
+        fixture = elemento.get("fixture", {})
+        liga = elemento.get("league", {})
+        equipos = elemento.get("teams", {})
+
+        local = equipos.get("home", {})
+        visitante = equipos.get("away", {})
 
         registros.append({
-            "ID partido": partido.get("id"),
-            "Fecha original": partido.get("utcDate"),
-            "Fecha": formatear_fecha(partido.get("utcDate")),
-            "País": area.get("name") or "N/D",
-            "Liga": competicion.get("name") or "N/D",
-            "Local": local.get("name") or local.get("shortName"),
-            "Visitante": visitante.get("name") or visitante.get("shortName"),
+            "ID partido": fixture.get("id"),
+            "Fecha original": fixture.get("date"),
+            "Fecha": formatear_fecha_partido(
+                fixture.get("date")
+            ),
+            "País": liga.get("country"),
+            "Liga": liga.get("name"),
+            "Local": local.get("name"),
+            "Visitante": visitante.get("name"),
+            "Estado": fixture.get(
+                "status", {}
+            ).get("short"),
             "ID local": local.get("id"),
             "ID visitante": visitante.get("id"),
-            "Logo local": local.get("crest"),
-            "Logo visitante": visitante.get("crest"),
-            "Estado": partido.get("status") or "N/D",
+            "Logo local": local.get("logo"),
+            "Logo visitante": visitante.get("logo")
         })
 
     return pd.DataFrame(registros)
 
 
 # =========================================================
-# HISTORIAL SIMPLE
+# PROCESAR FORMA DE UN EQUIPO
 # =========================================================
 
-def consultar_historial_equipo(
-    equipo_id: int,
-    cantidad: int = 5,
-) -> tuple[list[dict], str]:
-    cache_key = f"beta_historial_{equipo_id}_{cantidad}"
-    guardado = leer_cache(cache_key)
-
-    if guardado is not None:
-        return guardado.get("matches", []), "Base de datos"
-
-    datos, error = peticion_football_data(
-        f"/teams/{equipo_id}/matches",
-        {
-            "status": "FINISHED",
-            "limit": cantidad,
-        },
-    )
-
-    if error:
-        return [], error
-
-    partidos = datos.get("matches", [])[-cantidad:]
-
-    if partidos:
-        guardar_cache(
-            cache_key=cache_key,
-            endpoint=f"football-data:/teams/{equipo_id}/matches",
-            parametros={
-                "status": "FINISHED",
-                "limit": cantidad,
-            },
-            datos={"matches": partidos},
-            horas_vigencia=12,
-        )
-
-    return partidos, "Football-Data"
-
-
-def analizar_historial(
-    partidos: list[dict],
-    equipo_id: int,
-) -> tuple[pd.DataFrame, dict | None]:
+def analizar_equipo(
+    datos_api: dict,
+    id_equipo: int
+):
     registros = []
 
-    for partido in partidos:
-        local = partido.get("homeTeam") or {}
-        visitante = partido.get("awayTeam") or {}
-        score = partido.get("score") or {}
-        full_time = score.get("fullTime") or {}
+    for elemento in datos_api.get("response", []):
+        fixture = elemento.get("fixture", {})
+        estado = fixture.get(
+            "status", {}
+        ).get("short")
 
-        goles_local = full_time.get("home")
-        goles_visitante = full_time.get("away")
-
-        if goles_local is None or goles_visitante is None:
+        if estado not in ESTADOS_FINALIZADOS:
             continue
 
-        es_local = local.get("id") == equipo_id
+        equipos = elemento.get("teams", {})
+        goles = elemento.get("goals", {})
+
+        goles_local = goles.get("home")
+        goles_visitante = goles.get("away")
+
+        if (
+            goles_local is None
+            or goles_visitante is None
+        ):
+            continue
+
+        id_local = equipos.get(
+            "home", {}
+        ).get("id")
+
+        es_local = id_local == id_equipo
 
         if es_local:
             goles_favor = goles_local
@@ -357,35 +418,48 @@ def analizar_historial(
 
         if goles_favor > goles_contra:
             resultado = "G"
-            forma = "🟢"
+            icono = "🟢"
         elif goles_favor == goles_contra:
             resultado = "E"
-            forma = "🟡"
+            icono = "🟡"
         else:
             resultado = "P"
-            forma = "🔴"
+            icono = "🔴"
 
-        total_goles = goles_local + goles_visitante
-        competicion = partido.get("competition") or {}
+        goles_totales = (
+            goles_local + goles_visitante
+        )
 
         registros.append({
-            "Fecha": formatear_fecha(
-                partido.get("utcDate")
+            "Fecha": formatear_fecha_partido(
+                fixture.get("date")
             ).split(" ")[0],
-            "Liga": competicion.get("name") or "N/D",
-            "Local": local.get("name"),
-            "Marcador": f"{goles_local} - {goles_visitante}",
-            "Visitante": visitante.get("name"),
+            "Liga": elemento.get(
+                "league", {}
+            ).get("name"),
+            "Local": equipos.get(
+                "home", {}
+            ).get("name"),
+            "Marcador": (
+                f"{goles_local} - {goles_visitante}"
+            ),
+            "Visitante": equipos.get(
+                "away", {}
+            ).get("name"),
             "Condición": condicion,
             "Resultado": resultado,
-            "Forma": forma,
+            "Forma": icono,
             "Goles favor": goles_favor,
             "Goles contra": goles_contra,
-            "Goles totales": total_goles,
-            "Más 1.5": int(total_goles >= 2),
+            "Goles totales": goles_totales,
+            "Más 1.5": int(goles_totales >= 2),
+            "Más 2.5": int(goles_totales >= 3),
             "Ambos marcan": int(
-                goles_local > 0 and goles_visitante > 0
+                goles_local > 0
+                and goles_visitante > 0
             ),
+            "Marcó": int(goles_favor > 0),
+            "Recibió": int(goles_contra > 0)
         })
 
     tabla = pd.DataFrame(registros)
@@ -393,229 +467,697 @@ def analizar_historial(
     if tabla.empty:
         return tabla, None
 
-    partidos_contados = len(tabla)
-    victorias = int((tabla["Resultado"] == "G").sum())
-    empates = int((tabla["Resultado"] == "E").sum())
-    derrotas = int((tabla["Resultado"] == "P").sum())
+    partidos = len(tabla)
 
     resumen = {
-        "partidos": partidos_contados,
-        "victorias": victorias,
-        "empates": empates,
-        "derrotas": derrotas,
+        "partidos": partidos,
+        "victorias": int(
+            (tabla["Resultado"] == "G").sum()
+        ),
+        "empates": int(
+            (tabla["Resultado"] == "E").sum()
+        ),
+        "derrotas": int(
+            (tabla["Resultado"] == "P").sum()
+        ),
         "puntos_promedio": round(
-            (victorias * 3 + empates) / partidos_contados,
-            2,
+            (
+                (
+                    tabla["Resultado"] == "G"
+                ).sum() * 3
+                +
+                (
+                    tabla["Resultado"] == "E"
+                ).sum()
+            ) / partidos,
+            2
+        ),
+        "goles_favor_total": int(
+            tabla["Goles favor"].sum()
+        ),
+        "goles_contra_total": int(
+            tabla["Goles contra"].sum()
         ),
         "promedio_favor": round(
             tabla["Goles favor"].mean(),
-            2,
+            2
         ),
         "promedio_contra": round(
             tabla["Goles contra"].mean(),
-            2,
+            2
+        ),
+        "promedio_total": round(
+            tabla["Goles totales"].mean(),
+            2
         ),
         "porcentaje_mas_15": round(
             tabla["Más 1.5"].mean() * 100,
-            1,
+            1
+        ),
+        "porcentaje_mas_25": round(
+            tabla["Más 2.5"].mean() * 100,
+            1
         ),
         "porcentaje_btts": round(
             tabla["Ambos marcan"].mean() * 100,
-            1,
+            1
+        ),
+        "porcentaje_marca": round(
+            tabla["Marcó"].mean() * 100,
+            1
+        ),
+        "porcentaje_recibe": round(
+            tabla["Recibió"].mean() * 100,
+            1
         ),
         "forma": " ".join(
             tabla["Forma"].tolist()
-        ),
+        )
     }
 
     return tabla, resumen
 
 
 # =========================================================
-# PROBABILIDADES
+# ANALIZAR H2H
 # =========================================================
 
-def poisson(media: float, goles: int) -> float:
+def analizar_h2h(
+    datos_api: dict,
+    id_local_actual: int,
+    id_visitante_actual: int
+):
+    registros = []
+
+    victorias_local_actual = 0
+    victorias_visitante_actual = 0
+    empates = 0
+
+    for elemento in datos_api.get("response", []):
+        fixture = elemento.get("fixture", {})
+        estado = fixture.get(
+            "status", {}
+        ).get("short")
+
+        if estado not in ESTADOS_FINALIZADOS:
+            continue
+
+        equipos = elemento.get("teams", {})
+        goles = elemento.get("goals", {})
+
+        goles_local = goles.get("home")
+        goles_visitante = goles.get("away")
+
+        if (
+            goles_local is None
+            or goles_visitante is None
+        ):
+            continue
+
+        equipo_local_id = equipos.get(
+            "home", {}
+        ).get("id")
+
+        equipo_visitante_id = equipos.get(
+            "away", {}
+        ).get("id")
+
+        goles_totales = (
+            goles_local + goles_visitante
+        )
+
+        ganador_id = None
+
+        if goles_local > goles_visitante:
+            ganador_id = equipo_local_id
+        elif goles_visitante > goles_local:
+            ganador_id = equipo_visitante_id
+
+        if ganador_id == id_local_actual:
+            victorias_local_actual += 1
+        elif ganador_id == id_visitante_actual:
+            victorias_visitante_actual += 1
+        else:
+            empates += 1
+
+        registros.append({
+            "Fecha": formatear_fecha_partido(
+                fixture.get("date")
+            ).split(" ")[0],
+            "Local": equipos.get(
+                "home", {}
+            ).get("name"),
+            "Marcador": (
+                f"{goles_local} - {goles_visitante}"
+            ),
+            "Visitante": equipos.get(
+                "away", {}
+            ).get("name"),
+            "Más 1.5": int(goles_totales >= 2),
+            "Más 2.5": int(goles_totales >= 3),
+            "Ambos marcan": int(
+                goles_local > 0
+                and goles_visitante > 0
+            ),
+            "Goles totales": goles_totales
+        })
+
+    tabla = pd.DataFrame(registros)
+
+    if tabla.empty:
+        return tabla, None
+
+    resumen = {
+        "partidos": len(tabla),
+        "victorias_local": victorias_local_actual,
+        "empates": empates,
+        "victorias_visitante": (
+            victorias_visitante_actual
+        ),
+        "promedio_goles": round(
+            tabla["Goles totales"].mean(),
+            2
+        ),
+        "porcentaje_mas_15": round(
+            tabla["Más 1.5"].mean() * 100,
+            1
+        ),
+        "porcentaje_mas_25": round(
+            tabla["Más 2.5"].mean() * 100,
+            1
+        ),
+        "porcentaje_btts": round(
+            tabla["Ambos marcan"].mean() * 100,
+            1
+        )
+    }
+
+    return tabla, resumen
+
+
+# =========================================================
+# POISSON PARA GOLES
+# =========================================================
+
+def probabilidad_poisson(
+    goles_esperados: float,
+    cantidad_goles: int
+) -> float:
     return (
-        math.exp(-media)
-        * media ** goles
-        / math.factorial(goles)
+        math.exp(-goles_esperados)
+        * goles_esperados ** cantidad_goles
+        / math.factorial(cantidad_goles)
     )
 
 
-def calcular_probabilidades(
+def calcular_probabilidades_goles(
     resumen_local: dict,
-    resumen_visitante: dict,
-) -> dict:
-    media_local = (
+    resumen_visitante: dict
+):
+    ataque_local = (
         resumen_local["promedio_favor"]
         + resumen_visitante["promedio_contra"]
     ) / 2
 
-    media_visitante = (
+    ataque_visitante = (
         resumen_visitante["promedio_favor"]
         + resumen_local["promedio_contra"]
     ) / 2
 
-    media_local = max(0.1, min(media_local, 4.0))
-    media_visitante = max(0.1, min(media_visitante, 4.0))
+    ataque_local = max(
+        0.1,
+        min(ataque_local, 4.0)
+    )
+
+    ataque_visitante = max(
+        0.1,
+        min(ataque_visitante, 4.0)
+    )
 
     matriz = {}
 
-    for goles_local in range(7):
-        for goles_visitante in range(7):
-            matriz[(goles_local, goles_visitante)] = (
-                poisson(media_local, goles_local)
-                * poisson(media_visitante, goles_visitante)
+    for goles_local in range(0, 7):
+        for goles_visitante in range(0, 7):
+            probabilidad = (
+                probabilidad_poisson(
+                    ataque_local,
+                    goles_local
+                )
+                *
+                probabilidad_poisson(
+                    ataque_visitante,
+                    goles_visitante
+                )
             )
 
+            matriz[
+                (goles_local, goles_visitante)
+            ] = probabilidad
+
     prob_local = sum(
-        p for (gl, gv), p in matriz.items()
-        if gl > gv
+        probabilidad
+        for (
+            goles_local,
+            goles_visitante
+        ), probabilidad in matriz.items()
+        if goles_local > goles_visitante
     )
 
     prob_empate = sum(
-        p for (gl, gv), p in matriz.items()
-        if gl == gv
+        probabilidad
+        for (
+            goles_local,
+            goles_visitante
+        ), probabilidad in matriz.items()
+        if goles_local == goles_visitante
     )
 
     prob_visitante = sum(
-        p for (gl, gv), p in matriz.items()
-        if gv > gl
+        probabilidad
+        for (
+            goles_local,
+            goles_visitante
+        ), probabilidad in matriz.items()
+        if goles_visitante > goles_local
     )
 
     prob_mas_15 = sum(
-        p for (gl, gv), p in matriz.items()
-        if gl + gv >= 2
+        probabilidad
+        for (
+            goles_local,
+            goles_visitante
+        ), probabilidad in matriz.items()
+        if goles_local + goles_visitante >= 2
+    )
+
+    prob_mas_25 = sum(
+        probabilidad
+        for (
+            goles_local,
+            goles_visitante
+        ), probabilidad in matriz.items()
+        if goles_local + goles_visitante >= 3
     )
 
     prob_btts = sum(
-        p for (gl, gv), p in matriz.items()
-        if gl > 0 and gv > 0
+        probabilidad
+        for (
+            goles_local,
+            goles_visitante
+        ), probabilidad in matriz.items()
+        if goles_local > 0
+        and goles_visitante > 0
     )
 
-    marcador = max(matriz, key=matriz.get)
+    marcador_probable = max(
+        matriz,
+        key=matriz.get
+    )
 
-    tendencia_mas_15 = (
+    return {
+        "goles_esperados_local": round(
+            ataque_local,
+            2
+        ),
+        "goles_esperados_visitante": round(
+            ataque_visitante,
+            2
+        ),
+        "local": round(prob_local * 100, 1),
+        "empate": round(prob_empate * 100, 1),
+        "visitante": round(
+            prob_visitante * 100,
+            1
+        ),
+        "local_empate": round(
+            (prob_local + prob_empate) * 100,
+            1
+        ),
+        "visitante_empate": round(
+            (
+                prob_visitante
+                + prob_empate
+            ) * 100,
+            1
+        ),
+        "mas_15": round(prob_mas_15 * 100, 1),
+        "mas_25": round(prob_mas_25 * 100, 1),
+        "btts": round(prob_btts * 100, 1),
+        "marcador": (
+            f"{marcador_probable[0]} - "
+            f"{marcador_probable[1]}"
+        )
+    }
+
+
+# =========================================================
+# COMBINAR PROBABILIDADES
+# =========================================================
+
+def combinar_probabilidades(
+    probabilidades_poisson: dict,
+    resumen_local: dict,
+    resumen_visitante: dict,
+    resumen_h2h: dict | None
+):
+    h2h_mas_15 = (
+        resumen_h2h["porcentaje_mas_15"]
+        if resumen_h2h
+        else 50
+    )
+
+    h2h_mas_25 = (
+        resumen_h2h["porcentaje_mas_25"]
+        if resumen_h2h
+        else 50
+    )
+
+    h2h_btts = (
+        resumen_h2h["porcentaje_btts"]
+        if resumen_h2h
+        else 50
+    )
+
+    mas_15 = (
+        probabilidades_poisson["mas_15"] * 0.45
+        + resumen_local[
+            "porcentaje_mas_15"
+        ] * 0.20
+        + resumen_visitante[
+            "porcentaje_mas_15"
+        ] * 0.20
+        + h2h_mas_15 * 0.15
+    )
+
+    mas_25 = (
+        probabilidades_poisson["mas_25"] * 0.45
+        + resumen_local[
+            "porcentaje_mas_25"
+        ] * 0.20
+        + resumen_visitante[
+            "porcentaje_mas_25"
+        ] * 0.20
+        + h2h_mas_25 * 0.15
+    )
+
+    btts = (
+        probabilidades_poisson["btts"] * 0.45
+        + resumen_local[
+            "porcentaje_btts"
+        ] * 0.20
+        + resumen_visitante[
+            "porcentaje_btts"
+        ] * 0.20
+        + h2h_btts * 0.15
+    )
+
+    return {
+        **probabilidades_poisson,
+        "mas_15": round(mas_15, 1),
+        "mas_25": round(mas_25, 1),
+        "btts": round(btts, 1)
+    }
+
+
+# =========================================================
+# GENERAR TENDENCIAS
+# =========================================================
+
+def generar_tendencias(
+    nombre_local: str,
+    nombre_visitante: str,
+    resumen_local: dict,
+    resumen_visitante: dict,
+    resumen_h2h: dict | None
+):
+    tendencias = []
+
+    if resumen_local["porcentaje_marca"] >= 70:
+        tendencias.append(
+            f"{nombre_local} marcó en el "
+            f"{resumen_local['porcentaje_marca']}% "
+            "de sus partidos recientes."
+        )
+
+    if resumen_visitante["porcentaje_marca"] >= 70:
+        tendencias.append(
+            f"{nombre_visitante} marcó en el "
+            f"{resumen_visitante['porcentaje_marca']}% "
+            "de sus partidos recientes."
+        )
+
+    if resumen_local["porcentaje_recibe"] >= 70:
+        tendencias.append(
+            f"{nombre_local} recibió gol en el "
+            f"{resumen_local['porcentaje_recibe']}% "
+            "de sus partidos recientes."
+        )
+
+    if resumen_visitante["porcentaje_recibe"] >= 70:
+        tendencias.append(
+            f"{nombre_visitante} recibió gol en el "
+            f"{resumen_visitante['porcentaje_recibe']}% "
+            "de sus partidos recientes."
+        )
+
+    promedio_mas_15 = (
         resumen_local["porcentaje_mas_15"]
         + resumen_visitante["porcentaje_mas_15"]
     ) / 2
 
-    tendencia_btts = (
+    if promedio_mas_15 >= 70:
+        tendencias.append(
+            "Los antecedentes recientes de ambos equipos "
+            "favorecen un partido con al menos dos goles."
+        )
+
+    promedio_mas_25 = (
+        resumen_local["porcentaje_mas_25"]
+        + resumen_visitante["porcentaje_mas_25"]
+    ) / 2
+
+    if promedio_mas_25 >= 65:
+        tendencias.append(
+            "Ambos equipos presentan una tendencia reciente "
+            "favorable a más de 2.5 goles."
+        )
+
+    promedio_btts = (
         resumen_local["porcentaje_btts"]
         + resumen_visitante["porcentaje_btts"]
     ) / 2
 
-    return {
-        "local": round(prob_local * 100, 1),
-        "empate": round(prob_empate * 100, 1),
-        "visitante": round(prob_visitante * 100, 1),
-        "mas_15": round(
-            prob_mas_15 * 100 * 0.55
-            + tendencia_mas_15 * 0.45,
-            1,
-        ),
-        "btts": round(
-            prob_btts * 100 * 0.55
-            + tendencia_btts * 0.45,
-            1,
-        ),
-        "goles_esperados_local": round(media_local, 2),
-        "goles_esperados_visitante": round(media_visitante, 2),
-        "marcador": f"{marcador[0]} - {marcador[1]}",
-    }
+    if promedio_btts >= 65:
+        tendencias.append(
+            "La frecuencia reciente favorece que ambos "
+            "equipos puedan marcar."
+        )
 
+    if resumen_h2h:
+        if resumen_h2h["porcentaje_mas_15"] >= 70:
+            tendencias.append(
+                "Los enfrentamientos directos también "
+                "favorecen más de 1.5 goles."
+            )
+
+        if resumen_h2h["porcentaje_mas_25"] <= 35:
+            tendencias.append(
+                "Los enfrentamientos directos han sido "
+                "más cerrados que la forma reciente."
+            )
+
+    if not tendencias:
+        tendencias.append(
+            "No se detecta una tendencia suficientemente "
+            "dominante; los indicadores son mixtos."
+        )
+
+    return tendencias
+
+
+# =========================================================
+# RECOMENDACIÓN
+# =========================================================
 
 def generar_recomendacion(
-    probabilidades: dict,
-) -> tuple[str, float, str]:
-    mercados = {
-        "Más de 1.5 goles": probabilidades["mas_15"],
-        "Ambos equipos marcan": probabilidades["btts"],
-        "Victoria local": probabilidades["local"],
-        "Empate": probabilidades["empate"],
-        "Victoria visitante": probabilidades["visitante"],
-    }
+    probabilidades: dict
+):
+    mercados = [
+        {
+            "mercado": "Más de 1.5 goles",
+            "probabilidad": probabilidades["mas_15"],
+            "tipo": "goles"
+        },
+        {
+            "mercado": "Local o empate",
+            "probabilidad": probabilidades[
+                "local_empate"
+            ],
+            "tipo": "resultado"
+        },
+        {
+            "mercado": "Visitante o empate",
+            "probabilidad": probabilidades[
+                "visitante_empate"
+            ],
+            "tipo": "resultado"
+        },
+        {
+            "mercado": "Más de 2.5 goles",
+            "probabilidad": probabilidades["mas_25"],
+            "tipo": "goles"
+        },
+        {
+            "mercado": "Ambos equipos marcan",
+            "probabilidad": probabilidades["btts"],
+            "tipo": "goles"
+        }
+    ]
 
-    mercado = max(mercados, key=mercados.get)
-    probabilidad = mercados[mercado]
+    mercados_ordenados = sorted(
+        mercados,
+        key=lambda mercado: mercado["probabilidad"],
+        reverse=True
+    )
 
-    if probabilidad >= 75:
+    principal = mercados_ordenados[0]
+    alternativa = mercados_ordenados[1]
+
+    probabilidad = principal["probabilidad"]
+
+    if probabilidad >= 78:
         confianza = "Alta"
-    elif probabilidad >= 62:
+    elif probabilidad >= 68:
+        confianza = "Media-alta"
+    elif probabilidad >= 58:
         confianza = "Media"
     else:
         confianza = "Baja"
 
-    return mercado, probabilidad, confianza
+    return principal, alternativa, confianza
 
 
-def generar_texto(
-    local: str,
-    visitante: str,
+# =========================================================
+# EXPLICACIÓN DEL ANÁLISIS
+# =========================================================
+
+def generar_texto_analisis(
+    nombre_local: str,
+    nombre_visitante: str,
     resumen_local: dict,
     resumen_visitante: dict,
     probabilidades: dict,
-    mercado: str,
-    probabilidad: float,
-) -> str:
+    principal: dict,
+    resumen_h2h: dict | None
+):
     if (
         resumen_local["puntos_promedio"]
-        > resumen_visitante["puntos_promedio"] + 0.4
+        >
+        resumen_visitante["puntos_promedio"] + 0.4
     ):
-        forma = f"{local} llega con mejor forma reciente."
+        forma = (
+            f"{nombre_local} llega con mejor forma reciente "
+            f"que {nombre_visitante}."
+        )
+
     elif (
         resumen_visitante["puntos_promedio"]
-        > resumen_local["puntos_promedio"] + 0.4
+        >
+        resumen_local["puntos_promedio"] + 0.4
     ):
-        forma = f"{visitante} llega con mejor forma reciente."
-    else:
-        forma = "Los equipos muestran una forma reciente equilibrada."
+        forma = (
+            f"{nombre_visitante} presenta una forma reciente "
+            f"superior a {nombre_local}."
+        )
 
-    return (
-        f"{forma} "
-        f"{local} promedia "
-        f"{resumen_local['promedio_favor']} goles a favor y "
-        f"{resumen_local['promedio_contra']} recibidos. "
-        f"{visitante} promedia "
-        f"{resumen_visitante['promedio_favor']} goles a favor y "
-        f"{resumen_visitante['promedio_contra']} recibidos. "
-        f"El marcador estadístico estimado es "
-        f"{probabilidades['marcador']}. "
-        f"La tendencia principal es **{mercado}**, "
-        f"con una probabilidad estimada de {probabilidad}%."
+    else:
+        forma = (
+            "Los equipos llegan con un rendimiento reciente "
+            "relativamente equilibrado."
+        )
+
+    goles = (
+        f"El modelo estima "
+        f"{probabilidades['goles_esperados_local']} goles "
+        f"para {nombre_local} y "
+        f"{probabilidades['goles_esperados_visitante']} para "
+        f"{nombre_visitante}."
     )
 
+    historial = ""
+
+    if resumen_h2h:
+        historial = (
+            f" En los {resumen_h2h['partidos']} "
+            "enfrentamientos directos analizados, "
+            f"el promedio fue de "
+            f"{resumen_h2h['promedio_goles']} goles."
+        )
+
+    conclusion = (
+        f" El mercado con mayor respaldo estadístico es "
+        f"**{principal['mercado']}**, con una estimación "
+        f"de {principal['probabilidad']}%."
+    )
+
+    return (
+        f"{forma} {goles}{historial}{conclusion}"
+    )
+
+
+# =========================================================
+# MOSTRAR EQUIPO
+# =========================================================
 
 def mostrar_equipo(
     nombre: str,
     tabla: pd.DataFrame,
-    resumen: dict,
-) -> None:
+    resumen: dict
+):
     st.markdown(f"### {nombre}")
+
+    if resumen is None:
+        st.warning(
+            "No hay suficientes partidos finalizados."
+        )
+        return
+
     st.markdown(
         f"**Forma reciente:** {resumen['forma']}"
     )
 
-    c1, c2, c3 = st.columns(3)
+    columna_1, columna_2, columna_3 = st.columns(3)
 
-    c1.metric("Victorias", resumen["victorias"])
-    c2.metric("Empates", resumen["empates"])
-    c3.metric("Derrotas", resumen["derrotas"])
-
-    c4, c5, c6 = st.columns(3)
-
-    c4.metric(
-        "Goles a favor",
-        resumen["promedio_favor"],
+    columna_1.metric(
+        "Victorias",
+        resumen["victorias"]
     )
-    c5.metric(
-        "Goles recibidos",
-        resumen["promedio_contra"],
+
+    columna_2.metric(
+        "Empates",
+        resumen["empates"]
     )
-    c6.metric(
-        "Más de 1.5",
-        f"{resumen['porcentaje_mas_15']}%",
+
+    columna_3.metric(
+        "Derrotas",
+        resumen["derrotas"]
+    )
+
+    columna_4, columna_5, columna_6 = st.columns(3)
+
+    columna_4.metric(
+        "Goles a favor / partido",
+        resumen["promedio_favor"]
+    )
+
+    columna_5.metric(
+        "Goles recibidos / partido",
+        resumen["promedio_contra"]
+    )
+
+    columna_6.metric(
+        "Goles totales / partido",
+        resumen["promedio_total"]
     )
 
     st.dataframe(
@@ -627,16 +1169,16 @@ def mostrar_equipo(
                 "Marcador",
                 "Visitante",
                 "Condición",
-                "Resultado",
+                "Resultado"
             ]
         ],
         use_container_width=True,
-        hide_index=True,
+        hide_index=True
     )
 
 
 # =========================================================
-# SELECTOR: HOY, MAÑANA Y PASADO MAÑANA
+# SELECTOR DE FECHA
 # =========================================================
 
 hoy = hoy_colombia()
@@ -644,16 +1186,18 @@ hoy = hoy_colombia()
 opciones_fecha = {
     "Hoy": hoy,
     "Mañana": hoy + timedelta(days=1),
-    "Pasado mañana": hoy + timedelta(days=2),
+    "Pasado mañana": hoy + timedelta(days=2)
 }
 
 dia_seleccionado = st.radio(
     "Selecciona el día",
     options=list(opciones_fecha.keys()),
-    horizontal=True,
+    horizontal=True
 )
 
-fecha_seleccionada = opciones_fecha[dia_seleccionado]
+fecha_seleccionada = opciones_fecha[
+    dia_seleccionado
+]
 
 st.write(
     f"**Fecha seleccionada:** "
@@ -668,40 +1212,57 @@ st.write(
 if st.button(
     "Buscar partidos",
     type="primary",
-    use_container_width=True,
+    use_container_width=True
 ):
-    with st.spinner("Buscando partidos disponibles..."):
-        partidos, fuente = consultar_partidos_fecha(
-            fecha_seleccionada.isoformat()
-        )
+    try:
+        with st.spinner("Consultando partidos..."):
+            datos, fuente = consultar_partidos_fecha(
+                fecha_seleccionada.isoformat()
+            )
 
-        tabla = construir_tabla_partidos(
-            partidos
-        )
+        if datos.get("errors"):
+            st.error(
+                f"API-Football devolvió un error: "
+                f"{datos['errors']}"
+            )
 
-    if tabla.empty:
-        st.warning(
-            "No se encontraron partidos disponibles para "
-            "la fecha seleccionada en las competiciones "
-            "incluidas por Football-Data."
-        )
-        st.caption(
-            f"Respuesta: {fuente}"
-        )
-    else:
-        st.session_state["partidos"] = tabla
-        st.session_state["fuente"] = fuente
-        st.session_state["fecha_busqueda"] = (
-            fecha_seleccionada.isoformat()
-        )
+        else:
+            tabla_partidos = construir_tabla_partidos(
+                datos
+            )
 
-        st.success(
-            f"Se encontraron {len(tabla)} partidos."
+            if tabla_partidos.empty:
+                st.warning(
+                    "No se encontraron partidos."
+                )
+
+            else:
+                st.session_state["partidos"] = (
+                    tabla_partidos
+                )
+
+                st.session_state["fuente_partidos"] = (
+                    fuente
+                )
+
+                st.success(
+                    f"Se encontraron "
+                    f"{len(tabla_partidos)} partidos."
+                )
+
+                st.caption(
+                    f"Fuente: {fuente}"
+                )
+
+    except Exception as error:
+        st.error(
+            "No fue posible consultar los partidos."
         )
+        st.exception(error)
 
 
 # =========================================================
-# MOSTRAR PARTIDOS
+# PARTIDOS DISPONIBLES
 # =========================================================
 
 if "partidos" in st.session_state:
@@ -709,13 +1270,15 @@ if "partidos" in st.session_state:
 
     st.divider()
     st.subheader("Partidos disponibles")
+
     st.caption(
-        f"Fuente: {st.session_state.get('fuente', 'N/D')}"
+        f"Datos cargados desde: "
+        f"{st.session_state.get('fuente_partidos', 'N/D')}"
     )
 
-    c1, c2 = st.columns(2)
+    columna_pais, columna_liga = st.columns(2)
 
-    with c1:
+    with columna_pais:
         paises = sorted(
             tabla["País"]
             .dropna()
@@ -725,19 +1288,19 @@ if "partidos" in st.session_state:
 
         pais = st.selectbox(
             "Filtrar por país",
-            ["Todos"] + paises,
+            ["Todos"] + paises
         )
 
-    filtrada = tabla.copy()
+    tabla_filtrada = tabla.copy()
 
     if pais != "Todos":
-        filtrada = filtrada[
-            filtrada["País"] == pais
+        tabla_filtrada = tabla_filtrada[
+            tabla_filtrada["País"] == pais
         ]
 
-    with c2:
+    with columna_liga:
         ligas = sorted(
-            filtrada["Liga"]
+            tabla_filtrada["Liga"]
             .dropna()
             .unique()
             .tolist()
@@ -745,228 +1308,294 @@ if "partidos" in st.session_state:
 
         liga = st.selectbox(
             "Filtrar por liga",
-            ["Todas"] + ligas,
+            ["Todas"] + ligas
         )
 
     if liga != "Todas":
-        filtrada = filtrada[
-            filtrada["Liga"] == liga
+        tabla_filtrada = tabla_filtrada[
+            tabla_filtrada["Liga"] == liga
         ]
 
     busqueda = st.text_input(
-        "Buscar equipo",
-        placeholder="Ejemplo: Arsenal, Barcelona...",
+        "Buscar un equipo",
+        placeholder="Ejemplo: Nacional, Santa Fe..."
     )
 
     if busqueda:
         filtro = (
-            filtrada["Local"].str.contains(
+            tabla_filtrada["Local"].str.contains(
                 busqueda,
                 case=False,
-                na=False,
+                na=False
             )
             |
-            filtrada["Visitante"].str.contains(
+            tabla_filtrada["Visitante"].str.contains(
                 busqueda,
                 case=False,
-                na=False,
+                na=False
             )
         )
 
-        filtrada = filtrada[filtro]
+        tabla_filtrada = tabla_filtrada[filtro]
 
-    if filtrada.empty:
+    if tabla_filtrada.empty:
         st.warning(
             "No hay partidos con esos filtros."
         )
+
     else:
         st.dataframe(
-            filtrada[
+            tabla_filtrada[
                 [
                     "Fecha",
                     "País",
                     "Liga",
                     "Local",
                     "Visitante",
-                    "Estado",
+                    "Estado"
                 ]
             ],
             use_container_width=True,
-            hide_index=True,
+            hide_index=True
         )
 
-        filtrada = filtrada.reset_index(drop=True)
+        tabla_filtrada = tabla_filtrada.reset_index(
+            drop=True
+        )
 
-        opciones = [
-            (
+        opciones = []
+
+        for indice, fila in tabla_filtrada.iterrows():
+            opciones.append(
                 f"{indice} | {fila['Liga']} | "
-                f"{fila['Local']} vs {fila['Visitante']}"
+                f"{fila['Local']} vs "
+                f"{fila['Visitante']}"
             )
-            for indice, fila in filtrada.iterrows()
-        ]
 
         seleccion = st.selectbox(
             "Selecciona el partido",
-            opciones,
+            opciones
         )
 
         indice = int(
             seleccion.split("|")[0].strip()
         )
 
-        partido = filtrada.iloc[indice]
+        partido = tabla_filtrada.iloc[indice]
 
         st.divider()
         st.subheader("Partido seleccionado")
 
-        local_col, vs_col, visitante_col = st.columns(
+        local, centro, visitante = st.columns(
             [4, 1, 4]
         )
 
-        with local_col:
+        with local:
             if partido.get("Logo local"):
                 st.image(
                     partido["Logo local"],
-                    width=80,
+                    width=80
                 )
 
             st.metric(
-                "Local",
-                partido["Local"],
+                "Equipo local",
+                partido["Local"]
             )
 
-        with vs_col:
+        with centro:
             st.markdown("## VS")
 
-        with visitante_col:
+        with visitante:
             if partido.get("Logo visitante"):
                 st.image(
                     partido["Logo visitante"],
-                    width=80,
+                    width=80
                 )
 
             st.metric(
-                "Visitante",
-                partido["Visitante"],
+                "Equipo visitante",
+                partido["Visitante"]
             )
 
         st.write(f"**Fecha:** {partido['Fecha']}")
         st.write(f"**Liga:** {partido['Liga']}")
         st.write(f"**País:** {partido['País']}")
+        st.write(f"**Estado:** {partido['Estado']}")
 
         if st.button(
             "Analizar partido",
             type="primary",
-            use_container_width=True,
+            use_container_width=True
         ):
-            progreso = st.progress(0)
-            mensaje = st.empty()
+            try:
+                progreso = st.progress(0)
+                estado = st.empty()
 
-            mensaje.write(
-                "Consultando últimos partidos del local..."
-            )
-            progreso.progress(25)
+                estado.write(
+                    "Buscando historial del equipo local..."
+                )
+                progreso.progress(15)
 
-            historial_local, fuente_local = (
-                consultar_historial_equipo(
+                datos_local, fuente_local = (
+                    consultar_ultimos_partidos(
+                        int(partido["ID local"]),
+                        10
+                    )
+                )
+
+                estado.write(
+                    "Buscando historial del visitante..."
+                )
+                progreso.progress(35)
+
+                datos_visitante, fuente_visitante = (
+                    consultar_ultimos_partidos(
+                        int(partido["ID visitante"]),
+                        10
+                    )
+                )
+
+                estado.write(
+                    "Buscando enfrentamientos directos..."
+                )
+                progreso.progress(55)
+
+                datos_h2h, fuente_h2h = (
+                    consultar_enfrentamientos(
+                        int(partido["ID local"]),
+                        int(partido["ID visitante"]),
+                        10
+                    )
+                )
+
+                estado.write(
+                    "Calculando estadísticas..."
+                )
+                progreso.progress(70)
+
+                tabla_local, resumen_local = (
+                    analizar_equipo(
+                        datos_local,
+                        int(partido["ID local"])
+                    )
+                )
+
+                tabla_visitante, resumen_visitante = (
+                    analizar_equipo(
+                        datos_visitante,
+                        int(partido["ID visitante"])
+                    )
+                )
+
+                tabla_h2h, resumen_h2h = analizar_h2h(
+                    datos_h2h,
                     int(partido["ID local"]),
-                    5,
+                    int(partido["ID visitante"])
                 )
-            )
 
-            mensaje.write(
-                "Consultando últimos partidos del visitante..."
-            )
-            progreso.progress(50)
-
-            historial_visitante, fuente_visitante = (
-                consultar_historial_equipo(
-                    int(partido["ID visitante"]),
-                    5,
-                )
-            )
-
-            tabla_local, resumen_local = analizar_historial(
-                historial_local,
-                int(partido["ID local"]),
-            )
-
-            tabla_visitante, resumen_visitante = analizar_historial(
-                historial_visitante,
-                int(partido["ID visitante"]),
-            )
-
-            if resumen_local is None or resumen_visitante is None:
-                progreso.empty()
-                mensaje.empty()
-
-                problemas = []
-
-                if resumen_local is None:
-                    problemas.append(
-                        f"{partido['Local']}: "
-                        f"{len(historial_local)} partidos recibidos."
+                if (
+                    resumen_local is None
+                    or resumen_visitante is None
+                ):
+                    st.error(
+                        "No hay suficientes partidos "
+                        "finalizados para generar el análisis."
                     )
+                    st.stop()
 
-                if resumen_visitante is None:
-                    problemas.append(
-                        f"{partido['Visitante']}: "
-                        f"{len(historial_visitante)} partidos recibidos."
+                estado.write(
+                    "Calculando probabilidades..."
+                )
+                progreso.progress(82)
+
+                probabilidades_poisson = (
+                    calcular_probabilidades_goles(
+                        resumen_local,
+                        resumen_visitante
                     )
-
-                st.warning(
-                    "No hay suficientes resultados finalizados "
-                    "para generar el análisis de este partido.\n\n"
-                    + "\n\n".join(problemas)
                 )
-            else:
-                mensaje.write(
-                    "Calculando tendencias..."
-                )
-                progreso.progress(75)
 
-                probabilidades = calcular_probabilidades(
+                probabilidades = combinar_probabilidades(
+                    probabilidades_poisson,
                     resumen_local,
                     resumen_visitante,
+                    resumen_h2h
                 )
 
-                mercado, probabilidad, confianza = generar_recomendacion(
-                    probabilidades
+                tendencias = generar_tendencias(
+                    partido["Local"],
+                    partido["Visitante"],
+                    resumen_local,
+                    resumen_visitante,
+                    resumen_h2h
                 )
 
-                texto = generar_texto(
+                principal, alternativa, confianza = (
+                    generar_recomendacion(
+                        probabilidades
+                    )
+                )
+
+                texto_analisis = generar_texto_analisis(
                     partido["Local"],
                     partido["Visitante"],
                     resumen_local,
                     resumen_visitante,
                     probabilidades,
-                    mercado,
-                    probabilidad,
+                    principal,
+                    resumen_h2h
                 )
 
+                estado.write(
+                    "Preparando recomendación..."
+                )
+                progreso.progress(95)
+
                 st.session_state["analisis"] = {
+                    "id_partido": int(
+                        partido["ID partido"]
+                    ),
                     "partido": partido.to_dict(),
                     "tabla_local": tabla_local,
                     "tabla_visitante": tabla_visitante,
+                    "tabla_h2h": tabla_h2h,
                     "resumen_local": resumen_local,
-                    "resumen_visitante": resumen_visitante,
+                    "resumen_visitante": (
+                        resumen_visitante
+                    ),
+                    "resumen_h2h": resumen_h2h,
                     "probabilidades": probabilidades,
-                    "mercado": mercado,
-                    "probabilidad": probabilidad,
+                    "tendencias": tendencias,
+                    "principal": principal,
+                    "alternativa": alternativa,
                     "confianza": confianza,
-                    "texto": texto,
+                    "texto_analisis": texto_analisis,
                     "fuentes": {
                         "local": fuente_local,
                         "visitante": fuente_visitante,
-                    },
+                        "h2h": fuente_h2h
+                    }
                 }
 
                 progreso.progress(100)
-                mensaje.success("Análisis completado.")
+                estado.success(
+                    "Análisis completado."
+                )
+
+            except requests.exceptions.Timeout:
+                st.error(
+                    "La API tardó demasiado en responder."
+                )
+
+            except Exception as error:
+                st.error(
+                    "Ocurrió un error generando el análisis."
+                )
+                st.exception(error)
 
 
 # =========================================================
-# RESULTADO DEL ANÁLISIS
+# MOSTRAR ANÁLISIS
 # =========================================================
 
 if "analisis" in st.session_state:
@@ -974,86 +1603,170 @@ if "analisis" in st.session_state:
     partido = analisis["partido"]
 
     st.divider()
-    st.header("📊 Análisis básico")
+    st.header("📊 Análisis del partido")
+
+    fuentes = analisis["fuentes"]
 
     st.caption(
-        f"Local: {analisis['fuentes']['local']} | "
-        f"Visitante: {analisis['fuentes']['visitante']}"
+        "Fuentes: "
+        f"local — {fuentes['local']} | "
+        f"visitante — {fuentes['visitante']} | "
+        f"H2H — {fuentes['h2h']}"
     )
 
-    tab_local, tab_visitante = st.tabs(
-        [
-            partido["Local"],
-            partido["Visitante"],
-        ]
+    pestaña_local, pestaña_visitante, pestaña_h2h = (
+        st.tabs(
+            [
+                partido["Local"],
+                partido["Visitante"],
+                "Enfrentamientos directos"
+            ]
+        )
     )
 
-    with tab_local:
+    with pestaña_local:
         mostrar_equipo(
             partido["Local"],
             analisis["tabla_local"],
-            analisis["resumen_local"],
+            analisis["resumen_local"]
         )
 
-    with tab_visitante:
+    with pestaña_visitante:
         mostrar_equipo(
             partido["Visitante"],
             analisis["tabla_visitante"],
-            analisis["resumen_visitante"],
+            analisis["resumen_visitante"]
         )
+
+    with pestaña_h2h:
+        resumen_h2h = analisis["resumen_h2h"]
+
+        if resumen_h2h is None:
+            st.warning(
+                "No hay enfrentamientos directos disponibles."
+            )
+
+        else:
+            columna_1, columna_2, columna_3 = (
+                st.columns(3)
+            )
+
+            columna_1.metric(
+                f"Victorias {partido['Local']}",
+                resumen_h2h["victorias_local"]
+            )
+
+            columna_2.metric(
+                "Empates",
+                resumen_h2h["empates"]
+            )
+
+            columna_3.metric(
+                f"Victorias {partido['Visitante']}",
+                resumen_h2h[
+                    "victorias_visitante"
+                ]
+            )
+
+            st.dataframe(
+                analisis["tabla_h2h"][
+                    [
+                        "Fecha",
+                        "Local",
+                        "Marcador",
+                        "Visitante"
+                    ]
+                ],
+                use_container_width=True,
+                hide_index=True
+            )
 
     st.divider()
     st.subheader("📈 Probabilidades estimadas")
 
     probabilidades = analisis["probabilidades"]
 
-    p1, p2, p3 = st.columns(3)
+    columna_1, columna_2, columna_3 = st.columns(3)
 
-    p1.metric(
+    columna_1.metric(
         "Gana local",
-        f"{probabilidades['local']}%",
+        f"{probabilidades['local']}%"
     )
-    p2.metric(
+
+    columna_2.metric(
         "Empate",
-        f"{probabilidades['empate']}%",
+        f"{probabilidades['empate']}%"
     )
-    p3.metric(
+
+    columna_3.metric(
         "Gana visitante",
-        f"{probabilidades['visitante']}%",
+        f"{probabilidades['visitante']}%"
     )
 
-    p4, p5 = st.columns(2)
+    columna_4, columna_5, columna_6 = st.columns(3)
 
-    p4.metric(
+    columna_4.metric(
         "Más de 1.5 goles",
-        f"{probabilidades['mas_15']}%",
+        f"{probabilidades['mas_15']}%"
     )
-    p5.metric(
+
+    columna_5.metric(
+        "Más de 2.5 goles",
+        f"{probabilidades['mas_25']}%"
+    )
+
+    columna_6.metric(
         "Ambos marcan",
-        f"{probabilidades['btts']}%",
+        f"{probabilidades['btts']}%"
     )
 
     st.write(
-        f"**Marcador estadístico probable:** "
+        f"**Marcador estadístico más probable:** "
         f"{probabilidades['marcador']}"
     )
 
-    st.divider()
-    st.subheader("🤖 Lectura del partido")
-    st.info(
-        analisis["texto"]
+    st.write(
+        f"**Goles esperados:** "
+        f"{partido['Local']} "
+        f"{probabilidades['goles_esperados_local']} — "
+        f"{probabilidades['goles_esperados_visitante']} "
+        f"{partido['Visitante']}"
     )
 
-    st.subheader("🎯 Tendencia principal")
+    st.divider()
+    st.subheader("🔥 Tendencias detectadas")
+
+    for tendencia in analisis["tendencias"]:
+        st.write(f"• {tendencia}")
+
+    st.divider()
+    st.subheader("🤖 Análisis inteligente")
+
+    st.info(
+        analisis["texto_analisis"]
+    )
+
+    principal = analisis["principal"]
+    alternativa = analisis["alternativa"]
+
+    st.subheader("🎯 Recomendación principal")
+
     st.success(
-        f"**{analisis['mercado']}**\n\n"
+        f"**{principal['mercado']}**\n\n"
         f"Probabilidad estimada: "
-        f"**{analisis['probabilidad']}%**\n\n"
+        f"**{principal['probabilidad']}%**\n\n"
         f"Confianza: **{analisis['confianza']}**"
     )
 
+    st.subheader("Alternativa")
+
+    st.write(
+        f"**{alternativa['mercado']}** — "
+        f"{alternativa['probabilidad']}%"
+    )
+
     st.warning(
-        "Esta beta utiliza únicamente los últimos resultados "
-        "disponibles. Las probabilidades son estimaciones y "
-        "no garantizan el resultado."
+        "Las probabilidades son estimaciones estadísticas. "
+        "No garantizan el resultado del partido ni convierten "
+        "una selección en una apuesta segura."
     )
