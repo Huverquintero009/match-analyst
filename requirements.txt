@@ -2,3 +2,6 @@ streamlit
 pandas
 requests
 supabase
+google-generativeai
+plotly
+tzdata
