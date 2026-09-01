@@ -3,8 +3,9 @@ from datetime import datetime, timedelta, timezone
 from supabase import Client, create_client
 import streamlit as st
 from src.config import CREDENTIALS, ZONA_COLOMBIA
+from src.utils import convertir_fecha_supabase, ahora_utc
 
-# Inicializaci?n de Supabase
+# Inicialización de Supabase
 supabase: Client = None
 
 try:
@@ -17,7 +18,7 @@ except Exception as error:
 
 def comprobar_supabase() -> bool:
     """
-    Comprueba si la conexi?n a Supabase y la tabla api_cache est?n disponibles.
+    Comprueba si la conexión a Supabase y la tabla api_cache están disponibles.
     """
     if not supabase:
         return False
@@ -28,14 +29,8 @@ def comprobar_supabase() -> bool:
         return False
 
 # =========================================================
-# L?GICA DE CACH? DE API
+# LÓGICA DE CACHÉ DE API
 # =========================================================
-
-def convertir_fecha_supabase(fecha_texto: str) -> datetime:
-    return datetime.fromisoformat(fecha_texto.replace('Z', '+00:00'))
-
-def ahora_utc() -> datetime:
-    return datetime.now(timezone.utc)
 
 def leer_cache(cache_key: str):
     if not supabase:
@@ -103,12 +98,12 @@ def guardar_cache(
         return False
 
 # =========================================================
-# L?GICA DE MODELADO RELACIONAL (PREDICCIONES Y BACKTESTING)
+# LÓGICA DE MODELADO RELACIONAL (PREDICCIONES Y BACKTESTING)
 # =========================================================
 
 def guardar_prediccion(pred_data: dict) -> bool:
     """
-    Guarda o actualiza una predicci?n de partido en la tabla 'predictions'.
+    Guarda o actualiza una predicción de partido en la tabla 'predictions'.
     """
     if not supabase:
         return False
@@ -133,7 +128,7 @@ def guardar_prediccion(pred_data: dict) -> bool:
 
 def obtener_predicciones_pendientes() -> list:
     """
-    Obtiene las predicciones cuyo estado es 'pending' y el partido ya deber?a haber terminado.
+    Obtiene las predicciones cuyo estado es 'pending' y el partido ya debería haber terminado.
     """
     if not supabase:
         return []
@@ -159,7 +154,7 @@ def actualizar_resultado_prediccion(
     status: str = 'finished'
 ) -> bool:
     """
-    Actualiza una predicci?n con los resultados reales del partido y calcula si fue un acierto.
+    Actualiza una predicción con los resultados reales del partido y calcula si fue un acierto.
     """
     if not supabase:
         return False
@@ -191,9 +186,9 @@ def actualizar_resultado_prediccion(
             if not mercado:
                 return False
             m = mercado.lower()
-            if 'm?s de 1.5' in m or 'over 1.5' in m:
+            if 'más de 1.5' in m or 'over 1.5' in m:
                 return goles_totales >= 2
-            if 'm?s de 2.5' in m or 'over 2.5' in m:
+            if 'más de 2.5' in m or 'over 2.5' in m:
                 return goles_totales >= 3
             if 'ambos equipos marcan' in m or 'btts' in m:
                 return btts_real
@@ -227,7 +222,7 @@ def actualizar_resultado_prediccion(
 
 def obtener_metricas_backtesting() -> dict:
     """
-    Retorna m?tricas consolidadas sobre el rendimiento hist?rico de las predicciones guardadas.
+    Retorna métricas consolidadas sobre el rendimiento histórico de las predicciones guardadas.
     """
     if not supabase:
         return {}

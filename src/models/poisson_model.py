@@ -4,7 +4,7 @@ import pandas as pd
 
 def calcular_pesos_recencia(n_partidos: int, alfa: float = 0.08) -> List[float]:
     """
-    Genera pesos de decaimiento exponencial para dar m?s peso a los partidos recientes.
+    Genera pesos de decaimiento exponencial para dar más peso a los partidos recientes.
     """
     return [math.exp(-alfa * i) for i in range(n_partidos)]
 
@@ -16,14 +16,14 @@ def calcular_promedio_ponderado(
     alfa: float = 0.08
 ) -> float:
     """
-    Calcula el promedio de goles ponderado por recencia, opcionalmente filtrando por condici?n (Local/Visitante).
+    Calcula el promedio de goles ponderado por recencia, opcionalmente filtrando por condición (Local/Visitante).
     """
     df_filtrado = df.copy()
     if columna_condicion and condicion_valor:
         df_filtrado = df_filtrado[df_filtrado[columna_condicion] == condicion_valor]
         
     if df_filtrado.empty:
-        # Si no hay partidos en esa condici?n, usamos el dataset general
+        # Si no hay partidos en esa condición, usamos el dataset general
         df_filtrado = df.copy()
         
     n = len(df_filtrado)
@@ -40,7 +40,7 @@ def calcular_promedio_ponderado(
 
 def analizar_equipo_mejorado(datos_api: dict, id_equipo: int, alfa: float = 0.08) -> Tuple[pd.DataFrame, Optional[dict]]:
     """
-    Procesa los ?ltimos partidos de un equipo calculando estad?sticas avanzadas con ponderaci?n de recencia y condici?n.
+    Procesa los últimos partidos de un equipo calculando estadísticas avanzadas con ponderaci?n de recencia y condici?n.
     """
     from src.config import ESTADOS_FINALIZADOS
     from src.utils import formatear_fecha_partido
@@ -77,13 +77,13 @@ def analizar_equipo_mejorado(datos_api: dict, id_equipo: int, alfa: float = 0.08
 
         if goles_favor > goles_contra:
             resultado = "G"
-            icono = "??"
+            icono = "🟢"
         elif goles_favor == goles_contra:
             resultado = "E"
-            icono = "??"
+            icono = "🟡"
         else:
             resultado = "P"
-            icono = "??"
+            icono = "🔴"
 
         goles_totales = goles_local + goles_visitante
 
@@ -93,17 +93,17 @@ def analizar_equipo_mejorado(datos_api: dict, id_equipo: int, alfa: float = 0.08
             "Local": equipos.get("home", {}).get("name") or "Desconocido",
             "Marcador": f"{goles_local} - {goles_visitante}",
             "Visitante": equipos.get("away", {}).get("name") or "Desconocido",
-            "Condici?n": condicion,
+            "Condición": condicion,
             "Resultado": resultado,
             "Forma": icono,
             "Goles favor": goles_favor,
             "Goles contra": goles_contra,
             "Goles totales": goles_totales,
-            "M?s 1.5": int(goles_totales >= 2),
-            "M?s 2.5": int(goles_totales >= 3),
+            "Más 1.5": int(goles_totales >= 2),
+            "Más 2.5": int(goles_totales >= 3),
             "Ambos marcan": int(goles_local > 0 and goles_visitante > 0),
-            "Marc?": int(goles_favor > 0),
-            "Recibi?": int(goles_contra > 0)
+            "Marcó": int(goles_favor > 0),
+            "Recibió": int(goles_contra > 0)
         })
 
     tabla = pd.DataFrame(registros)
@@ -113,14 +113,14 @@ def analizar_equipo_mejorado(datos_api: dict, id_equipo: int, alfa: float = 0.08
 
     partidos = len(tabla)
     
-    # C?lculos ponderados por recencia
+    # Cálculos ponderados por recencia
     prom_favor_gral = calcular_promedio_ponderado(tabla, "Goles favor", alfa=alfa)
-    prom_favor_cond = calcular_promedio_ponderado(tabla, "Goles favor", "Condici?n", "Local", alfa=alfa)
+    prom_favor_cond = calcular_promedio_ponderado(tabla, "Goles favor", "Condición", "Local", alfa=alfa)
     
     prom_contra_gral = calcular_promedio_ponderado(tabla, "Goles contra", alfa=alfa)
-    prom_contra_cond = calcular_promedio_ponderado(tabla, "Goles contra", "Condici?n", "Local", alfa=alfa)
+    prom_contra_cond = calcular_promedio_ponderado(tabla, "Goles contra", "Condición", "Local", alfa=alfa)
     
-    # Mezcla equilibrada: 40% general, 60% espec?fico de condici?n (siendo local o visitante actualmente)
+    # Mezcla equilibrada: 40% general, 60% específico de condición (siendo local o visitante actualmente)
     promedio_favor_final = round((prom_favor_gral * 0.40) + (prom_favor_cond * 0.60), 2)
     promedio_contra_final = round((prom_contra_gral * 0.40) + (prom_contra_cond * 0.60), 2)
 
@@ -137,11 +137,11 @@ def analizar_equipo_mejorado(datos_api: dict, id_equipo: int, alfa: float = 0.08
         "promedio_favor_simple": round(tabla["Goles favor"].mean(), 2),
         "promedio_contra_simple": round(tabla["Goles contra"].mean(), 2),
         "promedio_total": round(tabla["Goles totales"].mean(), 2),
-        "porcentaje_mas_15": round(tabla["M?s 1.5"].mean() * 100, 1),
-        "porcentaje_mas_25": round(tabla["M?s 2.5"].mean() * 100, 1),
+        "porcentaje_mas_15": round(tabla["Más 1.5"].mean() * 100, 1),
+        "porcentaje_mas_25": round(tabla["Más 2.5"].mean() * 100, 1),
         "porcentaje_btts": round(tabla["Ambos marcan"].mean() * 100, 1),
-        "porcentaje_marca": round(tabla["Marc?"].mean() * 100, 1),
-        "porcentaje_recibe": round(tabla["Recibi?"].mean() * 100, 1),
+        "porcentaje_marca": round(tabla["Marcó"].mean() * 100, 1),
+        "porcentaje_recibe": round(tabla["Recibió"].mean() * 100, 1),
         "forma": " ".join(tabla["Forma"].tolist())
     }
 
@@ -198,8 +198,8 @@ def analizar_h2h_mejorado(datos_api: dict, id_local_actual: int, id_visitante_ac
             "Local": equipos.get("home", {}).get("name") or "Desconocido",
             "Marcador": f"{goles_local} - {goles_visitante}",
             "Visitante": equipos.get("away", {}).get("name") or "Desconocido",
-            "M?s 1.5": int(goles_totales >= 2),
-            "M?s 2.5": int(goles_totales >= 3),
+            "Más 1.5": int(goles_totales >= 2),
+            "Más 2.5": int(goles_totales >= 3),
             "Ambos marcan": int(goles_local > 0 and goles_visitante > 0),
             "Goles totales": goles_totales
         })
@@ -215,8 +215,8 @@ def analizar_h2h_mejorado(datos_api: dict, id_local_actual: int, id_visitante_ac
         "empates": empates,
         "victorias_visitante": victorias_visitante_actual,
         "promedio_goles": round(tabla["Goles totales"].mean(), 2),
-        "porcentaje_mas_15": round(tabla["M?s 1.5"].mean() * 100, 1),
-        "porcentaje_mas_25": round(tabla["M?s 2.5"].mean() * 100, 1),
+        "porcentaje_mas_15": round(tabla["Más 1.5"].mean() * 100, 1),
+        "porcentaje_mas_25": round(tabla["Más 2.5"].mean() * 100, 1),
         "porcentaje_btts": round(tabla["Ambos marcan"].mean() * 100, 1)
     }
 
@@ -229,7 +229,7 @@ def probabilidad_poisson(goles_esperados: float, cantidad_goles: int) -> float:
 
 def calcular_probabilidades_goles_mejorado(resumen_local: dict, resumen_visitante: dict) -> dict:
     """
-    Aplica la distribuci?n de Poisson utilizando los promedios de goles avanzados.
+    Aplica la distribución de Poisson utilizando los promedios de goles avanzados.
     """
     ataque_local = (resumen_local["promedio_favor"] + resumen_visitante["promedio_contra"]) / 2
     ataque_visitante = (resumen_visitante["promedio_favor"] + resumen_local["promedio_contra"]) / 2
@@ -278,7 +278,7 @@ def combinar_probabilidades_mejorado(
     resumen_h2h: dict | None
 ) -> dict:
     """
-    Combina las estimaciones de Poisson con el peso hist?rico directo (emp?rico).
+    Combina las estimaciones de Poisson con el peso histórico directo (empírico).
     """
     h2h_mas_15 = resumen_h2h["porcentaje_mas_15"] if resumen_h2h else 50
     h2h_mas_25 = resumen_h2h["porcentaje_mas_25"] if resumen_h2h else 50

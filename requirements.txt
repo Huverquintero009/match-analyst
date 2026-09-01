@@ -5,3 +5,8 @@ supabase
 google-generativeai
 plotly
 tzdata
+scikit-learn      # modelos de predicción (regresión, clasificación de resultados)
+numpy             # ya viene con pandas pero mejor explícito
+scipy             # tests estadísticos, distribuciones (útil para probabilidades)
+python-dotenv     # manejo de variables de entorno (keys de Supabase/Gemini)
+streamlit-extras  # componentes extra: cards bonitas, badges, métricas con estilo

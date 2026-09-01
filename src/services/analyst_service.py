@@ -12,10 +12,10 @@ from src.db.supabase_client import guardar_prediccion
 
 def generar_recomendacion(probabilidades: dict) -> Tuple[dict, dict, str]:
     mercados = [
-        {"mercado": "M?s de 1.5 goles", "probabilidad": probabilidades["mas_15"], "tipo": "goles"},
+        {"mercado": "Más de 1.5 goles", "probabilidad": probabilidades["mas_15"], "tipo": "goles"},
         {"mercado": "Local o empate", "probabilidad": probabilidades["local_empate"], "tipo": "resultado"},
         {"mercado": "Visitante o empate", "probabilidad": probabilidades["visitante_empate"], "tipo": "resultado"},
-        {"mercado": "M?s de 2.5 goles", "probabilidad": probabilidades["mas_25"], "tipo": "goles"},
+        {"mercado": "Más de 2.5 goles", "probabilidad": probabilidades["mas_25"], "tipo": "goles"},
         {"mercado": "Ambos equipos marcan", "probabilidad": probabilidades["btts"], "tipo": "goles"}
     ]
 
@@ -45,16 +45,16 @@ def generar_tendencias(
     tendencias = []
 
     if resumen_local["porcentaje_marca"] >= 70:
-        tendencias.append(f"{nombre_local} marc? en el {resumen_local['porcentaje_marca']}% de sus partidos recientes.")
+        tendencias.append(f"{nombre_local} marcó en el {resumen_local['porcentaje_marca']}% de sus partidos recientes.")
 
     if resumen_visitante["porcentaje_marca"] >= 70:
-        tendencias.append(f"{nombre_visitante} marc? en el {resumen_visitante['porcentaje_marca']}% de sus partidos recientes.")
+        tendencias.append(f"{nombre_visitante} marcó en el {resumen_visitante['porcentaje_marca']}% de sus partidos recientes.")
 
     if resumen_local["porcentaje_recibe"] >= 70:
-        tendencias.append(f"{nombre_local} recibi? gol en el {resumen_local['porcentaje_recibe']}% de sus partidos recientes.")
+        tendencias.append(f"{nombre_local} recibió gol en el {resumen_local['porcentaje_recibe']}% de sus partidos recientes.")
 
     if resumen_visitante["porcentaje_recibe"] >= 70:
-        tendencias.append(f"{nombre_visitante} recibi? gol en el {resumen_visitante['porcentaje_recibe']}% de sus partidos recientes.")
+        tendencias.append(f"{nombre_visitante} recibió gol en el {resumen_visitante['porcentaje_recibe']}% de sus partidos recientes.")
 
     promedio_mas_15 = (resumen_local["porcentaje_mas_15"] + resumen_visitante["porcentaje_mas_15"]) / 2
     if promedio_mas_15 >= 70:
@@ -62,7 +62,7 @@ def generar_tendencias(
 
     promedio_mas_25 = (resumen_local["porcentaje_mas_25"] + resumen_visitante["porcentaje_mas_25"]) / 2
     if promedio_mas_25 >= 65:
-        tendencias.append("Ambos equipos presentan una tendencia reciente favorable a m?s de 2.5 goles.")
+        tendencias.append("Ambos equipos presentan una tendencia reciente favorable a más de 2.5 goles.")
 
     promedio_btts = (resumen_local["porcentaje_btts"] + resumen_visitante["porcentaje_btts"]) / 2
     if promedio_btts >= 65:
@@ -70,9 +70,9 @@ def generar_tendencias(
 
     if resumen_h2h:
         if resumen_h2h["porcentaje_mas_15"] >= 70:
-            tendencias.append("Los enfrentamientos directos tambi?n favorecen m?s de 1.5 goles.")
+            tendencias.append("Los enfrentamientos directos también favorecen más de 1.5 goles.")
         if resumen_h2h["porcentaje_mas_25"] <= 35:
-            tendencias.append("Los enfrentamientos directos han sido m?s cerrados que la forma reciente.")
+            tendencias.append("Los enfrentamientos directos han sido más cerrados que la forma reciente.")
 
     if not tendencias:
         tendencias.append("No se detecta una tendencia suficientemente dominante; los indicadores son mixtos.")
@@ -85,29 +85,29 @@ class AnalystService:
 
     def analizar_partido_completo(self, partido_metadata: dict, last_n: int = 10) -> dict:
         """
-        Orquesta todo el flujo de an?lisis de un partido individual y lo guarda en base de datos.
+        Orquesta todo el flujo de análisis de un partido individual y lo guarda en base de datos.
         """
         fixture_id = int(partido_metadata["ID partido"])
         id_local = int(partido_metadata["ID local"])
         id_visitante = int(partido_metadata["ID visitante"])
         
-        # 1. Consultar datos (Cach? transparente integrada)
+        # 1. Consultar datos (Caché transparente integrada)
         datos_local, fuente_local = self.client.get_team_last_fixtures(id_local, last_n)
         datos_visitante, fuente_visitante = self.client.get_team_last_fixtures(id_visitante, last_n)
         datos_h2h, fuente_h2h = self.client.get_h2h_fixtures(id_local, id_visitante, last_n)
 
-        # 2. Procesar estad?sticas descriptivas avanzadas
+        # 2. Procesar estadísticas descriptivas avanzadas
         tabla_local, resumen_local = analizar_equipo_mejorado(datos_local, id_local)
         tabla_visitante, resumen_visitante = analizar_equipo_mejorado(datos_visitante, id_visitante)
         tabla_h2h, resumen_h2h = analizar_h2h_mejorado(datos_h2h, id_local, id_visitante)
 
         if resumen_local is None or resumen_visitante is None:
-            raise ValueError("No hay suficientes partidos finalizados en el historial para generar un an?lisis.")
+            raise ValueError("No hay suficientes partidos finalizados en el historial para generar un análisis.")
 
         # 3. Modelado Predictivo de Poisson
         probabilidades_poisson = calcular_probabilidades_goles_mejorado(resumen_local, resumen_visitante)
         
-        # 4. Combinaci?n de probabilidades con frecuencia emp?rica
+        # 4. Combinación de probabilidades con frecuencia empírica
         probabilidades = combinar_probabilidades_mejorado(
             probabilidades_poisson,
             resumen_local,
@@ -127,7 +127,7 @@ class AnalystService:
         # 6. Generar Recomendaciones
         principal, alternativa, confianza = generar_recomendacion(probabilidades)
 
-        # 7. Generar An?lisis por Inteligencia Artificial (Gemini) o Respaldo
+        # 7. Generar Análisis por Inteligencia Artificial (Gemini) o Respaldo
         texto_analisis = generar_analisis_inteligente_ia(
             partido_metadata["Local"],
             partido_metadata["Visitante"],
@@ -163,10 +163,10 @@ class AnalystService:
             }
         }
 
-        # 8. GUARDAR PREDICCI?N EN BASE DE DATOS (PARA BACKTESTING)
+        # 8. GUARDAR PREDICCIÓN EN BASE DE DATOS (PARA BACKTESTING)
         from src.config import ESTADOS_FINALIZADOS
         
-        # Determinar estado de la predicci?n
+        # Determinar estado de la predicción
         estado_fixture = partido_metadata.get("Estado", "NS")
         status_prediccion = "pending"
         goles_real_home = None
@@ -196,8 +196,8 @@ class AnalystService:
                             m = mercado.lower()
                             g_tot = goles_real_home + goles_real_away
                             btts_v = goles_real_home > 0 and goles_real_away > 0
-                            if "m?s de 1.5" in m: return g_tot >= 2
-                            if "m?s de 2.5" in m: return g_tot >= 3
+                            if "más de 1.5" in m: return g_tot >= 2
+                            if "más de 2.5" in m: return g_tot >= 3
                             if "ambos" in m: return btts_v
                             if "local o empate" in m: return outcome_real in ["1", "X"]
                             if "visitante o empate" in m: return outcome_real in ["2", "X"]

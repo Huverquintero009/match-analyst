@@ -4,6 +4,7 @@ import streamlit as st
 
 from src.services.analyst_service import AnalystService
 from src.ui.helpers import mostrar_equipo
+from src.ui.components import match_card
 
 
 def _grafico_mapa_calor(matriz: dict):
@@ -62,7 +63,7 @@ def _grafico_goles_esperados(probabilidades: dict, nombre_local: str, nombre_vis
     )
 
     figura.update_layout(
-        title="Goles esperados (?)",
+        title="Goles esperados (xG)",
         yaxis_title="Goles",
         height=320,
         margin=dict(l=40, r=20, t=60, b=40)
@@ -72,15 +73,15 @@ def _grafico_goles_esperados(probabilidades: dict, nombre_local: str, nombre_vis
 
 
 def render():
-    st.header("? Analizador de Partido")
+    st.header("⚽ Analizador de Partido")
     st.caption(
         "Selecciona un partido cargado desde el Dashboard y ejecuta "
-        "el an?lisis predictivo completo."
+        "el análisis predictivo completo."
     )
 
     if "partidos" not in st.session_state:
         st.info(
-            "Primero carga los partidos desde la p?gina **?? Dashboard**."
+            "Primero carga los partidos desde la página **📊 Dashboard**."
         )
         return
 
@@ -116,7 +117,7 @@ def render():
 
     st.write(f"**Fecha:** {partido['Fecha']}")
     st.write(f"**Liga:** {partido['Liga']}")
-    st.write(f"**Pa?s:** {partido['Pa?s']}")
+    st.write(f"**País:** {partido['País']}")
     st.write(f"**Estado:** {partido['Estado']}")
 
     if st.button(
@@ -128,7 +129,7 @@ def render():
             progreso = st.progress(0)
             estado = st.empty()
 
-            estado.write("Iniciando an?lisis...")
+            estado.write("Iniciando análisis...")
             progreso.progress(10)
 
             service = AnalystService()
@@ -138,17 +139,17 @@ def render():
 
             analisis = service.analizar_partido_completo(partido.to_dict())
 
-            estado.write("Preparando visualizaci?n...")
+            estado.write("Preparando visualización...")
             progreso.progress(85)
 
             st.session_state["analisis"] = analisis
 
             progreso.progress(100)
-            estado.success("An?lisis completado.")
+            estado.success("Análisis completado.")
         except ValueError as error:
             st.error(str(error))
         except Exception as error:
-            st.error("Ocurri? un error generando el an?lisis.")
+            st.error("Ocurrió un error generando el análisis.")
             st.exception(error)
 
     if "analisis" not in st.session_state:
@@ -158,15 +159,15 @@ def render():
     partido = analisis["partido"]
 
     st.divider()
-    st.header("?? An?lisis del partido")
+    st.header("📊 Análisis del partido")
 
     fuentes = analisis["fuentes"]
 
     st.caption(
         "Fuentes: "
-        f"local ? {fuentes['local']} | "
-        f"visitante ? {fuentes['visitante']} | "
-        f"H2H ? {fuentes['h2h']}"
+        f"local — {fuentes['local']} | "
+        f"visitante — {fuentes['visitante']} | "
+        f"H2H — {fuentes['h2h']}"
     )
 
     # Tabs de equipos
@@ -214,32 +215,38 @@ def render():
             )
 
     st.divider()
-    st.subheader("?? Probabilidades estimadas")
+    st.subheader("📈 Probabilidades estimadas")
 
     probabilidades = analisis["probabilidades"]
 
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Gana local", f"{probabilidades['local']}%")
-    c2.metric("Empate", f"{probabilidades['empate']}%")
-    c3.metric("Gana visitante", f"{probabilidades['visitante']}%")
+    estado_map = {"FT": "Finalizado", "NS": "Próximo", "1H": "En vivo", "2H": "En vivo", "HT": "En vivo"}
+    estado_partido = estado_map.get(partido.get("Estado", "NS"), "Próximo")
+
+    match_card(
+        local=partido["Local"],
+        visitante=partido["Visitante"],
+        prob_local=probabilidades["local"] / 100,
+        prob_visitante=probabilidades["visitante"] / 100,
+        estado=estado_partido,
+    )
 
     c4, c5, c6 = st.columns(3)
-    c4.metric("M?s de 1.5 goles", f"{probabilidades['mas_15']}%")
-    c5.metric("M?s de 2.5 goles", f"{probabilidades['mas_25']}%")
+    c4.metric("Más de 1.5 goles", f"{probabilidades['mas_15']}%")
+    c5.metric("Más de 2.5 goles", f"{probabilidades['mas_25']}%")
     c6.metric("Ambos marcan", f"{probabilidades['btts']}%")
 
     st.write(
-        f"**Marcador estad?stico m?s probable:** "
+        f"**Marcador estadístico más probable:** "
         f"{probabilidades['marcador']}"
     )
     st.write(
         f"**Goles esperados:** {partido['Local']} "
-        f"{probabilidades['goles_esperados_local']} ? "
+        f"{probabilidades['goles_esperados_local']} — "
         f"{probabilidades['goles_esperados_visitante']} "
         f"{partido['Visitante']}"
     )
 
-    # Guardar nombres para los gr?ficos
+    # Guardar nombres para los gráficos
     st.session_state["_local_nombre"] = partido["Local"]
     st.session_state["_visit_nombre"] = partido["Visitante"]
 
@@ -266,20 +273,20 @@ def render():
         )
 
     st.divider()
-    st.subheader("?? Tendencias detectadas")
+    st.subheader("🔥 Tendencias detectadas")
 
     for tendencia in analisis["tendencias"]:
-        st.write(f"? {tendencia}")
+        st.write(f"• {tendencia}")
 
     st.divider()
-    st.subheader("?? An?lisis inteligente")
+    st.subheader("🤖 Análisis inteligente")
 
     st.info(analisis["texto_analisis"])
 
     principal = analisis["principal"]
     alternativa = analisis["alternativa"]
 
-    st.subheader("?? Recomendaci?n principal")
+    st.subheader("🎯 Recomendación principal")
 
     st.success(
         f"**{principal['mercado']}**\n\n"
@@ -290,12 +297,12 @@ def render():
     st.subheader("Alternativa")
 
     st.write(
-        f"**{alternativa['mercado']}** ? "
+        f"**{alternativa['mercado']}** — "
         f"{alternativa['probabilidad']}%"
     )
 
     st.warning(
-        "Las probabilidades son estimaciones estad?sticas. "
+        "Las probabilidades son estimaciones estadísticas. "
         "No garantizan el resultado del partido ni convierten "
-        "una selecci?n en una apuesta segura."
+        "una selección en una apuesta segura."
     )

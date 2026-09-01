@@ -17,7 +17,7 @@ def _columna_resumen_confianza(por_confianza: dict) -> pd.DataFrame:
             "Confianza": confianza,
             "Total": total,
             "Aciertos": aciertos,
-            "Precisi?n %": round(
+            "Precisión %": round(
                 (aciertos / total) * 100, 1
             ) if total > 0 else 0.0
         })
@@ -36,7 +36,7 @@ def _columna_resumen_liga(por_liga: dict) -> pd.DataFrame:
             "Liga": liga,
             "Total": total,
             "Aciertos": aciertos,
-            "Precisi?n %": round(
+            "Precisión %": round(
                 (aciertos / total) * 100, 1
             ) if total > 0 else 0.0
         })
@@ -45,15 +45,15 @@ def _columna_resumen_liga(por_liga: dict) -> pd.DataFrame:
 
 
 def render():
-    st.header("?? Backtesting de Predicciones")
+    st.header("📈 Backtesting de Predicciones")
     st.caption(
-        "Eval?a la precisi?n hist?rica del modelo midiendo qu? tan "
+        "Evalúa la precisión histórica del modelo midiendo qué tan "
         "acertadas fueron las recomendaciones guardadas."
     )
 
     if not comprobar_supabase():
         st.error(
-            "No se pudo conectar con Supabase. Esta secci?n requiere "
+            "No se pudo conectar con Supabase. Esta sección requiere "
             "de la base de datos para consultar el historial."
         )
         return
@@ -69,7 +69,7 @@ def render():
                 resumen = sincronizar_resultados_pendientes()
 
             st.success(
-                f"Sincronizaci?n completada: "
+                f"Sincronización completada: "
                 f"{resumen['sincronizadas']} actualizadas de "
                 f"{resumen['evaluadas']} evaluadas."
             )
@@ -78,8 +78,8 @@ def render():
 
     if not metricas:
         st.info(
-            "A?n no hay predicciones finalizadas en la base de datos. "
-            "Genera an?lisis desde la p?gina ? Analizador de Partido."
+            "Aún no hay predicciones finalizadas en la base de datos. "
+            "Genera análisis desde la página ⚽ Analizador de Partido."
         )
         return
 
@@ -92,16 +92,16 @@ def render():
 
     c1.metric("Predicciones analizadas", total)
     c2.metric(
-        "Acierto recomendaci?n principal",
+        "Acierto recomendación principal",
         f"{metricas['porcentaje_primaria']}%"
     )
     c3.metric(
-        "Acierto recomendaci?n secundaria",
+        "Acierto recomendación secundaria",
         f"{metricas['porcentaje_secundaria']}%"
     )
 
     st.divider()
-    st.subheader("Precisi?n por nivel de confianza")
+    st.subheader("Precisión por nivel de confianza")
 
     if metricas.get("por_confianza"):
         df_confianza = _columna_resumen_confianza(
@@ -114,15 +114,15 @@ def render():
             fig = go.Figure(
                 go.Bar(
                     x=df_confianza["Confianza"],
-                    y=df_confianza["Precisi?n %"],
+                    y=df_confianza["Precisión %"],
                     marker_color="#1f77b4",
-                    text=df_confianza["Precisi?n %"],
+                    text=df_confianza["Precisión %"],
                     textposition="outside"
                 )
             )
 
             fig.update_layout(
-                yaxis_title="Precisi?n %",
+                yaxis_title="Precisión %",
                 height=340,
                 margin=dict(l=40, r=20, t=40, b=40),
                 yaxis=dict(range=[0, 105])
@@ -140,7 +140,7 @@ def render():
         st.caption("Sin datos por nivel de confianza.")
 
     st.divider()
-    st.subheader("Precisi?n por liga")
+    st.subheader("Precisión por liga")
 
     if metricas.get("por_liga"):
         df_liga = _columna_resumen_liga(metricas["por_liga"])
@@ -151,15 +151,15 @@ def render():
             fig_liga = go.Figure(
                 go.Bar(
                     x=df_liga["Liga"],
-                    y=df_liga["Precisi?n %"],
+                    y=df_liga["Precisión %"],
                     marker_color="#ff7f0e",
-                    text=df_liga["Precisi?n %"],
+                    text=df_liga["Precisión %"],
                     textposition="outside"
                 )
             )
 
             fig_liga.update_layout(
-                yaxis_title="Precisi?n %",
+                yaxis_title="Precisión %",
                 height=360,
                 margin=dict(l=40, r=20, t=40, b=80),
                 yaxis=dict(range=[0, 105]),
@@ -201,7 +201,7 @@ def render():
             df_historial["Resultado"] = df_historial[
                 "is_primary_correct"
             ].map(
-                {True: "? Acierto", False: "? Fallo", None: "? Pendiente"}
+                {True: "✅ Acierto", False: "❌ Fallo", None: "⏳ Pendiente"}
             )
 
             columnas.append("Resultado")

@@ -16,9 +16,9 @@ LIGAS_POPULARES = [
     {"nombre": "Bundesliga", "id": 78},
     {"nombre": "Ligue 1", "id": 61},
     {"nombre": "Eredivisie", "id": 88},
-    {"nombre": "Brasileir?o Serie A", "id": 71},
+    {"nombre": "Brasileirão Serie A", "id": 71},
     {"nombre": "Liga BetPlay (Colombia)", "id": 239},
-    {"nombre": "Primera Divisi?n (Argentina)", "id": 128},
+    {"nombre": "Primera División (Argentina)", "id": 128},
     {"nombre": "MLS", "id": 253}
 ]
 
@@ -51,7 +51,7 @@ def _procesar_partidos_liga(datos_api: dict) -> pd.DataFrame:
             "Goles local": goles_local,
             "Goles visitante": goles_visitante,
             "Goles totales": goles_totales,
-            "M?s 2.5": int(goles_totales >= 3),
+            "Más 2.5": int(goles_totales >= 3),
             "BTTS": int(goles_local > 0 and goles_visitante > 0),
             "Gana local": int(goles_local > goles_visitante),
             "Empate": int(goles_local == goles_visitante),
@@ -62,9 +62,9 @@ def _procesar_partidos_liga(datos_api: dict) -> pd.DataFrame:
 
 
 def render():
-    st.header("?? Anal?tica de Ligas")
+    st.header("🏆 Analítica de Ligas")
     st.caption(
-        "Estad?sticas agregadas de las principales ligas del mundo "
+        "Estadísticas agregadas de las principales ligas del mundo "
         "para detectar patrones y contexto del campeonato."
     )
 
@@ -177,7 +177,7 @@ def render():
         )
 
         fig_resultados.update_layout(
-            title="Distribuci?n de resultados",
+            title="Distribución de resultados",
             yaxis_title="Porcentaje",
             height=320,
             margin=dict(l=40, r=20, t=60, b=40)
@@ -195,7 +195,7 @@ def render():
         )
 
         fig_goles.update_layout(
-            title="Distribuci?n de goles por partido",
+            title="Distribución de goles por partido",
             xaxis_title="Goles totales",
             yaxis_title="Partidos",
             height=320,

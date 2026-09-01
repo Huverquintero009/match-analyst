@@ -3,7 +3,7 @@ from datetime import timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import streamlit as st
 
-# Zona horaria est?ndar para el an?lisis (con fallback a UTC en Windows sin tzdata)
+# Zona horaria estándar para el análisis (con fallback a UTC en Windows sin tzdata)
 try:
     ZONA_COLOMBIA = ZoneInfo('America/Bogota')
 except ZoneInfoNotFoundError:
@@ -41,13 +41,13 @@ def obtener_secretos():
     else:
         config['SUPABASE_SECRET_KEY'] = os.getenv('SUPABASE_SECRET_KEY')
 
-    # 4. Gemini API Key (Opcional, desactivar? la IA si no est?)
+    # 4. Gemini API Key (Opcional, desactivará la IA si no está)
     if 'GEMINI_API_KEY' in st.secrets:
         config['GEMINI_API_KEY'] = st.secrets['GEMINI_API_KEY']
     else:
         config['GEMINI_API_KEY'] = os.getenv('GEMINI_API_KEY')
 
-    # Validaciones cr?ticas
+    # Validaciones críticas
     faltantes = []
     for clave in ['API_FOOTBALL_KEY', 'SUPABASE_URL', 'SUPABASE_SECRET_KEY']:
         if not config.get(clave):
@@ -63,9 +63,9 @@ def obtener_secretos():
     return config
 
 
-# Inicializar configuraci?n global
+# Inicializar configuración global
 try:
     CREDENTIALS = obtener_secretos()
 except Exception as e:
     CREDENTIALS = {}
-    # Se capturar? en los componentes para no detener la inicializaci?n si no hay interfaz activa
+    # Se capturará en los componentes para no detener la inicialización si no hay interfaz activa

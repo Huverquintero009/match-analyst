@@ -12,11 +12,11 @@ def sincronizar_resultados_pendientes(
     client: Optional[FootballClient] = None
 ) -> dict:
     """
-    Sincroniza las predicciones pendientes cuyo partido ya deber?a haber terminado.
+    Sincroniza las predicciones pendientes cuyo partido ya debería haber terminado.
     - Lee las predicciones 'pending' cuyo match_date es anterior a hace 2.5 horas.
     - Consulta el fixture real en API-Football.
-    - Si est? finalizado, actualiza la predicci?n con el resultado real y calcula aciertos.
-    Devuelve un dict con el resumen de la sincronizaci?n.
+    - Si está finalizado, actualiza la predicción con el resultado real y calcula aciertos.
+    Devuelve un dict con el resumen de la sincronización.
     """
     if client is None:
         client = FootballClient()

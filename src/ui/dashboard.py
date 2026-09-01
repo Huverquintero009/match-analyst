@@ -10,16 +10,16 @@ from src.ui.helpers import construir_tabla_partidos
 
 
 def render():
-    st.header("?? Dashboard de Partidos")
+    st.header("📊 Dashboard de Partidos")
     st.caption(
-        "Consulta los partidos del d?a, filtra por liga o pa?s y "
-        "gu?rdalos para analizarlos."
+        "Consulta los partidos del día, filtra por liga o país y "
+        "guárdalos para analizarlos."
     )
 
     if not comprobar_supabase():
         st.warning(
             "No se pudo conectar con Supabase. Los resultados no "
-            "se guardar?n en cach? ni en el historial de predicciones."
+            "se guardarán en caché ni en el historial de predicciones."
         )
 
     # -----------------------------------------------------
@@ -29,12 +29,12 @@ def render():
 
     opciones_fecha = {
         "Hoy": hoy,
-        "Ma?ana": hoy + timedelta(days=1),
-        "Pasado ma?ana": hoy + timedelta(days=2)
+        "Mañana": hoy + timedelta(days=1),
+        "Pasado mañana": hoy + timedelta(days=2)
     }
 
     dia_seleccionado = st.radio(
-        "Selecciona el d?a",
+        "Selecciona el día",
         options=list(opciones_fecha.keys()),
         horizontal=True
     )
@@ -101,25 +101,25 @@ def render():
         f"{st.session_state.get('fuente_partidos', 'N/D')}"
     )
 
-    # M?tricas resumen
+    # Métricas resumen
     col_m1, col_m2, col_m3 = st.columns(3)
 
     col_m1.metric("Total partidos", len(tabla))
     col_m2.metric("Ligas", tabla["Liga"].nunique())
-    col_m3.metric("Pa?ses", tabla["Pa?s"].nunique())
+    col_m3.metric("Países", tabla["País"].nunique())
 
     # Filtros
     columna_pais, columna_liga = st.columns(2)
 
     with columna_pais:
-        paises = sorted(tabla["Pa?s"].dropna().unique().tolist())
-        pais = st.selectbox("Filtrar por pa?s", ["Todos"] + paises)
+        paises = sorted(tabla["País"].dropna().unique().tolist())
+        pais = st.selectbox("Filtrar por país", ["Todos"] + paises)
 
     tabla_filtrada = tabla.copy()
 
     if pais != "Todos":
         tabla_filtrada = tabla_filtrada[
-            tabla_filtrada["Pa?s"] == pais
+            tabla_filtrada["País"] == pais
         ]
 
     with columna_liga:
@@ -153,7 +153,7 @@ def render():
 
     st.dataframe(
         tabla_filtrada[
-            ["Fecha", "Pa?s", "Liga", "Local", "Visitante", "Estado"]
+            ["Fecha", "País", "Liga", "Local", "Visitante", "Estado"]
         ],
         use_container_width=True,
         hide_index=True
@@ -173,6 +173,6 @@ def render():
     st.session_state["tabla_filtrada"] = tabla_filtrada
 
     st.caption(
-        "Ve a la p?gina **? Analizador de Partido** para seleccionar "
+        "Ve a la página **⚽ Analizador de Partido** para seleccionar "
         "y analizar uno de estos encuentros."
     )

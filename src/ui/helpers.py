@@ -2,6 +2,7 @@ import pandas as pd
 import streamlit as st
 
 from src.utils import formatear_fecha_partido
+from src.ui.components.charts import racha_chart
 
 
 def construir_tabla_partidos(datos_api: dict) -> pd.DataFrame:
@@ -23,7 +24,7 @@ def construir_tabla_partidos(datos_api: dict) -> pd.DataFrame:
             "ID partido": fixture.get("id"),
             "Fecha original": fixture.get("date"),
             "Fecha": formatear_fecha_partido(fixture.get("date")),
-            "Pa?s": liga.get("country"),
+            "País": liga.get("country"),
             "Liga": liga.get("name"),
             "ID liga": liga.get("id"),
             "Local": local.get("name"),
@@ -40,7 +41,7 @@ def construir_tabla_partidos(datos_api: dict) -> pd.DataFrame:
 
 def mostrar_equipo(nombre: str, tabla: pd.DataFrame, resumen: dict):
     """
-    Renderiza el panel de un equipo con sus m?tricas y su historial reciente.
+    Renderiza el panel de un equipo con sus métricas y su historial reciente.
     """
     st.markdown(f"### {nombre}")
 
@@ -49,6 +50,15 @@ def mostrar_equipo(nombre: str, tabla: pd.DataFrame, resumen: dict):
         return
 
     st.markdown(f"**Forma reciente:** {resumen['forma']}")
+
+    if not tabla.empty and "Resultado" in tabla.columns:
+        puntos_map = {"G": 3, "E": 1, "P": 0}
+        puntos = tabla["Resultado"].map(puntos_map).tolist()[::-1]
+        fechas = tabla["Fecha"].tolist()[::-1]
+        st.plotly_chart(
+            racha_chart(fechas, puntos, nombre="Puntos por partido"),
+            use_container_width=True,
+        )
 
     columna_1, columna_2, columna_3 = st.columns(3)
 
@@ -68,7 +78,7 @@ def mostrar_equipo(nombre: str, tabla: pd.DataFrame, resumen: dict):
         "Local",
         "Marcador",
         "Visitante",
-        "Condici?n",
+        "Condición",
         "Resultado"
     ]
 

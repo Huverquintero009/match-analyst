@@ -13,10 +13,10 @@ class FootballClient:
 
     def _request(self, endpoint: str, params: Dict[str, Any]) -> Dict[str, Any]:
         """
-        Realiza una petici?n directa a la API.
+        Realiza una petición directa a la API.
         """
         if not self.api_key:
-            raise ValueError("API_FOOTBALL_KEY no est? configurada en las credenciales.")
+            raise ValueError("API_FOOTBALL_KEY no está configurada en las credenciales.")
             
         url = f"{self.base_url}{endpoint}"
         respuesta = requests.get(url, headers=self.headers, params=params, timeout=30)
@@ -40,7 +40,7 @@ class FootballClient:
         horas_vigencia: int
     ) -> Tuple[Dict[str, Any], str]:
         """
-        Consulta con cach? en Supabase.
+        Consulta con caché en Supabase.
         1. Intenta leer de Supabase.
         2. Si no expira ni falla, lo devuelve.
         3. Si no, consulta la API y guarda el resultado.
@@ -49,10 +49,10 @@ class FootballClient:
         if datos_guardados is not None:
             return datos_guardados, "Base de datos"
             
-        # Petici?n a la API real
+        # Petición a la API real
         datos = self._request(endpoint, params)
         
-        # Guardar en cach?
+        # Guardar en caché
         guardar_cache(
             cache_key=cache_key,
             endpoint=endpoint,
@@ -79,7 +79,7 @@ class FootballClient:
 
     def get_team_last_fixtures(self, team_id: int, last_n: int = 10) -> Tuple[Dict[str, Any], str]:
         """
-        Consulta los ?ltimos n partidos de un equipo.
+        Consulta los últimos n partidos de un equipo.
         """
         return self.consultar_con_cache(
             cache_key=f"team_{team_id}_last_{last_n}",
@@ -105,7 +105,7 @@ class FootballClient:
                 "h2h": f"{team_id_1}-{team_id_2}",
                 "last": last_n
             },
-            horas_vigencia=168  # 7 d?as
+            horas_vigencia=168  # 7 días
         )
 
     def get_league_fixtures(
@@ -115,7 +115,7 @@ class FootballClient:
         last_n: int = 100
     ) -> Tuple[Dict[str, Any], str]:
         """
-        Consulta los ?ltimos n partidos de una liga en una temporada.
+        Consulta los últimos n partidos de una liga en una temporada.
         """
         return self.consultar_con_cache(
             cache_key=f"league_{league_id}_season_{season}_last_{last_n}",
@@ -130,7 +130,7 @@ class FootballClient:
 
     def get_fixture_by_id(self, fixture_id: int, force_fresh: bool = False) -> Dict[str, Any]:
         """
-        Obtiene un partido espec?fico por su ID. ?til para sincronizar resultados.
+        Obtiene un partido específico por su ID. Útil para sincronizar resultados.
         """
         cache_key = f"fixture_id_{fixture_id}"
         
@@ -141,7 +141,7 @@ class FootballClient:
                 
         datos = self._request("/fixtures", {"id": fixture_id})
         
-        # Si el partido est? finalizado, guardamos con alta vigencia
+        # Si el partido está finalizado, guardamos con alta vigencia
         es_finalizado = False
         if datos.get("response") and len(datos["response"]) > 0:
             status = datos["response"][0].get("fixture", {}).get("status", {}).get("short")
